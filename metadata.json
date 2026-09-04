@@ -1,0 +1,8 @@
+{
+  "name": "Lab RMM Dashboard",
+  "description": "Real-time Remote Monitoring and Management (RMM) dashboard for computer lab PCs with live telemetry, metrics, alerts, and settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

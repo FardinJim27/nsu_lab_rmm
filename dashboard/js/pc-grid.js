@@ -221,10 +221,13 @@ const PCGrid = (() => {
   // ─── Live Update (from WebSocket) ─────────────────────────────
 
   function updatePcLive(updatedPc) {
-    const isNew = !pcMap[updatedPc.hostname];
+    if (!updatedPc || !updatedPc.hostname) return;
+    const h = String(updatedPc.hostname).trim().toLowerCase();
+    const isNew = !pcMap[h] && !pcMap[updatedPc.hostname];
+    pcMap[h] = updatedPc;
     pcMap[updatedPc.hostname] = updatedPc;
 
-    const idx = allPcs.findIndex(p => p.hostname === updatedPc.hostname);
+    const idx = allPcs.findIndex(p => p.hostname && String(p.hostname).trim().toLowerCase() === h);
 
     if (idx === -1) {
       // Brand-new PC just connected (booted) — add it to the grid live
@@ -255,7 +258,13 @@ const PCGrid = (() => {
     allPcs[idx] = updatedPc;
 
     // Update just that card's DOM
-    const card = gridEl?.querySelector(`[data-hostname="${updatedPc.hostname}"]`);
+    const allCards = Array.from(gridEl?.querySelectorAll('.pc-card') || []);
+    const card = allCards.find(c => {
+      const cHost = c.dataset.hostname ? String(c.dataset.hostname).trim().toLowerCase() : '';
+      const cId = c.dataset.id ? String(c.dataset.id) : '';
+      return cHost === h || (updatedPc.id && cId === String(updatedPc.id));
+    });
+
     if (card) {
       const newCard = document.createElement('div');
       newCard.innerHTML = renderCard(updatedPc);
@@ -268,7 +277,7 @@ const PCGrid = (() => {
       newCardEl.style.transition = 'box-shadow 0.3s ease';
       card.replaceWith(newCardEl);
       newCardEl.style.boxShadow = `0 0 0 2px ${flashColor}`;
-      setTimeout(() => { newCardEl.style.boxShadow = ''; }, 800);
+      setTimeout(() => { newCardEl.style.boxShadow = ''; }, 1200);
 
       newCardEl.addEventListener('click', () => {
         if (onPcClick) onPcClick(parseInt(newCardEl.dataset.id), newCardEl.dataset.hostname);

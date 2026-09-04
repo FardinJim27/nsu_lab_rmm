@@ -3,6 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="js/extension-guard.js"></script>
+  <script>
+    /* Inline fail-safe to suppress external extension errors */
+    window.addEventListener('unhandledrejection',function(e){var s=String(e.reason&&e.reason.message||e.reason||'').toLowerCase();if(s.includes('metamask')||s.includes('ethereum')||s.includes('extension')){e.preventDefault();e.stopImmediatePropagation();}},true);
+    window.addEventListener('error',function(e){var s=String(e.message||'').toLowerCase();if(s.includes('metamask')||s.includes('ethereum')||s.includes('extension')){e.preventDefault();e.stopImmediatePropagation();return true;}},true);
+  </script>
   <title>Admin Login — Lab RMM Dashboard</title>
   <meta name="description" content="Admin login for Lab RMM Dashboard" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔑</text></svg>" />

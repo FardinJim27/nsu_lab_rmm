@@ -8,6 +8,9 @@ const http = require('http');
 const WebSocket = require('ws');
 
 const path = require('path');
+const fs = require('fs');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const db = require('./db');
 const notifier = require('./notifier');
@@ -16,7 +19,7 @@ const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
-const PORT = process.env.PORT || 3000;
+const PORT = 3000;
 
 // ─── Middleware ──────────────────────────────────────────────────────────────
 
@@ -32,12 +35,30 @@ app.use(session({
 
 // Serve dashboard static files
 app.use('/', express.static(path.join(__dirname, '..', 'dashboard')));
+app.use('/dashboard', express.static(path.join(__dirname, '..', 'dashboard')));
 app.use('/pulseway', express.static(path.join(__dirname, '..', 'pulseway')));
+app.use('/agent', express.static(path.join(__dirname, '..', 'agent')));
 
-// Serve agent script for easy download
-app.get('/agent.ps1', (req, res) => {
-  res.sendFile(path.join(__dirname, '..', 'agent', 'agent.ps1'));
-});
+// Serve agent script with dynamic server URL configured
+function sendAgentScript(req, res) {
+  const agentPath = path.join(__dirname, '..', 'agent', 'agent.ps1');
+  fs.readFile(agentPath, 'utf8', (err, script) => {
+    if (err) return res.status(500).send('# Error loading agent script');
+    const proto = req.headers['x-forwarded-proto'] || (req.connection && req.connection.encrypted ? 'https' : 'http');
+    const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+    const autoServerUrl = req.query.server_url || `${proto}://${host}`;
+    const customized = script.replace(
+      /\$SERVER_URL\s*=\s*["'][^"']+["']/,
+      `$SERVER_URL         = "${autoServerUrl}"`
+    );
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="agent.ps1"');
+    res.send(customized);
+  });
+}
+
+app.get('/agent.ps1', sendAgentScript);
+app.get('/agent/agent.ps1', sendAgentScript);
 
 // ─── WebSocket ───────────────────────────────────────────────────────────────
 
@@ -212,9 +233,9 @@ app.post('/api/heartbeat', async (req, res) => {
 
   if (!hostname) return res.status(400).json({ error: 'hostname required' });
 
-  const evType = event_type || 'heartbeat';
+  const evType = (event_type || 'heartbeat').toLowerCase();
   const prevPc = db.getPcByHostname(hostname);
-  const wasOffline = prevPc && prevPc.status === 'offline';
+  const wasOffline = prevPc && (prevPc.status === 'offline' || prevPc.status === 'restarting');
 
   // Upsert PC record
   const pc = db.upsertPc({
@@ -251,14 +272,23 @@ app.post('/api/heartbeat', async (req, res) => {
     broadcast({ type: 'pc_update', data: { ...pc, status: 'restarting' } });
     notifier.notifyRestart(pc).catch(console.error);
 
+  } else if (evType === 'online' || evType === 'startup') {
+    db.updateStatus(hostname, 'online');
+    const alert = db.addAlert(pc.id, hostname, 'online', 'info', `${hostname} is back online (system powered on)`);
+    db.addEvent(pc.id, hostname, 'online', 'PC powered on / agent started');
+    broadcast({ type: 'alert', data: alert });
+    notifier.sendSms(`🟢 ONLINE: ${hostname} (${lab_room || pc.lab_room}) is online`).catch(console.error);
+
   } else {
     // Regular heartbeat
+    db.updateStatus(hostname, 'online');
     db.addEvent(pc.id, hostname, 'heartbeat', 'Heartbeat received',
       { cpu: cpu_percent, ram: ram_used_mb, disk: disk_used_gb });
 
     // Came back online after being offline
     if (wasOffline) {
       const alert = db.addAlert(pc.id, hostname, 'online', 'info', `${hostname} is back online`);
+      db.addEvent(pc.id, hostname, 'online', 'PC reconnected / back online');
       broadcast({ type: 'alert', data: alert });
     }
 
@@ -404,14 +434,14 @@ setInterval(broadcastDemoUpdates, 10 * 1000);
 
 // ─── Start Server ─────────────────────────────────────────────────────────────
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log('');
   console.log('╔══════════════════════════════════════════╗');
   console.log('║     Lab RMM Dashboard Server             ║');
   console.log('╠══════════════════════════════════════════╣');
-  console.log(`║  HTTP  →  http://localhost:${PORT}           ║`);
-  console.log(`║  WS    →  ws://localhost:${PORT}             ║`);
-  console.log(`║  Dashboard → http://localhost:${PORT}/       ║`);
+  console.log(`║  HTTP  →  http://0.0.0.0:${PORT}         ║`);
+  console.log(`║  WS    →  ws://0.0.0.0:${PORT}           ║`);
+  console.log(`║  Dashboard → http://0.0.0.0:${PORT}/     ║`);
   console.log('╚══════════════════════════════════════════╝');
   console.log('');
   console.log('📊 RMM Server is running. Open dashboard in browser.');

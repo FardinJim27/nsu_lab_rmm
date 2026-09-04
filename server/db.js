@@ -160,12 +160,14 @@ function seedDemoData() {
   console.log(`✅ Seeded ${pcs.length} PCs and ${alerts.length} alerts.`);
 }
 
-// seedDemoData(); // disabled
+seedDemoData();
 
 // ─── PC Helpers ───────────────────────────────────────────────────────────────
 
 function getPcByHostname(hostname) {
-  return pcs.find(p => p.hostname === hostname) || null;
+  if (!hostname) return null;
+  const h = String(hostname).trim().toLowerCase();
+  return pcs.find(p => p.hostname && String(p.hostname).trim().toLowerCase() === h) || null;
 }
 
 function getPcById(id) {
@@ -174,8 +176,10 @@ function getPcById(id) {
 
 function upsertPc(data) {
   const { hostname } = data;
+  if (!hostname) return null;
   const now = new Date().toISOString();
-  let pc = pcs.find(p => p.hostname === hostname);
+  const h = String(hostname).trim().toLowerCase();
+  let pc = pcs.find(p => p.hostname && String(p.hostname).trim().toLowerCase() === h);
 
   if (pc) {
     Object.assign(pc, {
@@ -196,7 +200,7 @@ function upsertPc(data) {
   } else {
     pc = {
       id: pcIdCounter++,
-      hostname,
+      hostname:       String(hostname).trim(),
       ip_address:     data.ip_address    || '',
       mac_address:    '',
       os_version:     data.os_version    || '',
@@ -221,7 +225,9 @@ function upsertPc(data) {
 }
 
 function updateStatus(hostname, status) {
-  const pc = pcs.find(p => p.hostname === hostname);
+  if (!hostname) return;
+  const h = String(hostname).trim().toLowerCase();
+  const pc = pcs.find(p => p.hostname && String(p.hostname).trim().toLowerCase() === h);
   if (pc) { pc.status = status; saveJson(PC_FILE, pcs); }
 }
 

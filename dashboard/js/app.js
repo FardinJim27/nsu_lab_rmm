@@ -18,8 +18,8 @@ const App = (() => {
   // ─── WebSocket ────────────────────────────────────────────────
 
   function connectWebSocket() {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const url = `${proto}://${location.hostname}:${location.port || (proto === 'wss' ? 443 : 3000)}`;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${location.host}`;
 
     updateConnectionStatus('connecting');
     ws = new WebSocket(url);

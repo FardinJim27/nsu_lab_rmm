@@ -3,6 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="js/extension-guard.js"></script>
+  <script>
+    /* Inline fail-safe to suppress external extension errors */
+    window.addEventListener('unhandledrejection',function(e){var s=String(e.reason&&e.reason.message||e.reason||'').toLowerCase();if(s.includes('metamask')||s.includes('ethereum')||s.includes('extension')){e.preventDefault();e.stopImmediatePropagation();}},true);
+    window.addEventListener('error',function(e){var s=String(e.message||'').toLowerCase();if(s.includes('metamask')||s.includes('ethereum')||s.includes('extension')){e.preventDefault();e.stopImmediatePropagation();return true;}},true);
+  </script>
   <title>Settings — Lab RMM Dashboard</title>
   <meta name="description" content="Admin settings for Lab RMM Dashboard — email, thresholds, notifications" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚙️</text></svg>" />
@@ -145,23 +151,37 @@
           <div class="card-header"><div class="card-title">🤖 Agent Setup Guide</div></div>
           <div class="card-body">
             <p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">
-              Install the PowerShell agent on each lab PC. It will automatically send heartbeats and event reports to this server.
+              Install the PowerShell agent on each lab PC. It runs silently as a background system task, reports CPU/RAM/disk, detects shutdowns, and announces itself immediately when the PC powers on or resumes.
             </p>
-            <div style="background:var(--bg-tertiary);border-radius:var(--radius-md);padding:16px;font-family:monospace;font-size:12px;color:var(--accent-cyan);overflow-x:auto;white-space:pre-wrap;">
-# Option 1: Quick Install (Run in PowerShell as Administrator)
-# This will download the agent, install it as a scheduled task, and start it immediately.
-<span id="one-liner">New-Item -ItemType Directory -Force -Path "C:\RMM"; Invoke-WebRequest -Uri "http://10.102.11.213:3000/agent.ps1" -OutFile "C:\RMM\agent.ps1"; schtasks /create /tn "LabRMMAgent" /tr "powershell -WindowStyle Hidden -NonInteractive -File C:\RMM\agent.ps1" /sc onstart /ru SYSTEM /f; schtasks /run /tn "LabRMMAgent"</span>
 
-# Option 2: Manual Install
-# 1. Download agent.ps1 and place it in C:\RMM\agent.ps1
-# 2. Run this command to install the background task:
-# schtasks /create /tn "LabRMMAgent" /tr "powershell -ExecutionPolicy Bypass -WindowStyle Hidden -NonInteractive -File C:\RMM\agent.ps1" /sc onstart /ru SYSTEM /f
-# 3. Start the task:
-# schtasks /run /tn "LabRMMAgent"
+            <!-- Configurable Server URL -->
+            <div style="background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--radius-md);padding:14px;margin-bottom:14px">
+              <label class="form-label" style="font-weight:600;display:flex;align-items:center;justify-content:space-between">
+                <span>🌐 Target RMM Server Address</span>
+                <span style="font-size:11px;font-weight:normal;color:var(--accent-cyan);cursor:pointer" onclick="useCurrentOrigin()">Use Browser URL</span>
+              </label>
+              <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+                <input type="text" id="custom-server-url" class="form-input" style="flex:1;font-family:monospace;font-size:13px" placeholder="http://10.102.11.213:3000" />
+                <button type="button" class="btn btn-secondary btn-sm" onclick="useLabLanIp()">Lab LAN IP</button>
+              </div>
+              <p style="font-size:11px;color:var(--text-muted);margin-top:6px">
+                Ensure this URL is reachable from the target client PC. The PowerShell command below updates automatically.
+              </p>
+            </div>
+
+            <div style="background:var(--bg-tertiary);border-radius:var(--radius-md);padding:16px;font-family:monospace;font-size:12px;color:var(--accent-cyan);overflow-x:auto;white-space:pre-wrap;">
+# Run in Windows PowerShell as Administrator on the target PC:
+<span id="one-liner">Loading command...</span>
+
+# Manual Install:
+# 1. Download agent.ps1 to C:\RMM\agent.ps1
+# 2. Run in Administrator PowerShell:
+# powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install
+# (To uninstall anytime: powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Uninstall)
             </div>
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" class="btn btn-primary btn-sm" onclick="copyAgentCommand()">📋 Copy Quick Install Command</button>
-              <a href="../agent.ps1" download class="btn btn-secondary btn-sm">📥 Download agent.ps1</a>
+              <a id="download-agent-btn" href="../agent.ps1" download class="btn btn-secondary btn-sm">📥 Download agent.ps1</a>
             </div>
           </div>
         </div>
@@ -179,15 +199,50 @@
 <script src="js/notifications.js"></script>
 <script src="js/app.js"></script>
 <script>
-  // Dynamic one-liner
-  let host = location.host;
-  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
-    host = '10.102.11.213:3000'; // Force network IP for remote installation
+  // Dynamic one-liner generation
+  let currentServerUrl = '';
+
+  function determineInitialUrl() {
+    if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+      return 'http://10.102.11.213:3000';
+    }
+    return location.origin;
   }
-  const serverUrl = 'http://' + host;
-  const oneLiner = `New-Item -ItemType Directory -Force -Path "C:\\RMM"; Invoke-WebRequest -Uri "${serverUrl}/agent.ps1" -OutFile "C:\\RMM\\agent.ps1"; schtasks /create /tn "LabRMMAgent" /tr "powershell -ExecutionPolicy Bypass -WindowStyle Hidden -NonInteractive -File C:\\RMM\\agent.ps1" /sc onstart /ru SYSTEM /f; schtasks /run /tn "LabRMMAgent"`;
-  const el = document.getElementById('one-liner');
-  if (el) el.textContent = oneLiner;
+
+  function updateAgentCommand(url) {
+    if (!url) url = determineInitialUrl();
+    url = url.trim().replace(/\/+$/, '');
+    currentServerUrl = url;
+
+    const input = document.getElementById('custom-server-url');
+    if (input && input.value !== url) input.value = url;
+
+    const cmd = `powershell -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]'Tls12,Tls13'; New-Item -ItemType Directory -Force -Path 'C:\\RMM' | Out-Null; Invoke-WebRequest -Uri '${url}/agent.ps1' -OutFile 'C:\\RMM\\agent.ps1' -UseBasicParsing; Unblock-File -Path 'C:\\RMM\\agent.ps1'; powershell -ExecutionPolicy Bypass -File 'C:\\RMM\\agent.ps1' -Install -ServerUrl '${url}'"`;
+
+    const el = document.getElementById('one-liner');
+    if (el) el.textContent = cmd;
+
+    const dlBtn = document.getElementById('download-agent-btn');
+    if (dlBtn) dlBtn.href = `${url}/agent.ps1`;
+  }
+
+  function useCurrentOrigin() {
+    updateAgentCommand(location.origin);
+  }
+
+  function useLabLanIp() {
+    updateAgentCommand('http://10.102.11.213:3000');
+  }
+
+  const serverInput = document.getElementById('custom-server-url');
+  if (serverInput) {
+    serverInput.addEventListener('input', (e) => {
+      updateAgentCommand(e.target.value);
+    });
+  }
+
+  // Initialize command on page load
+  updateAgentCommand(determineInitialUrl());
 
   // Load settings
   async function loadSettings() {
@@ -256,9 +311,24 @@
   });
 
   function copyAgentCommand() {
-    navigator.clipboard.writeText(oneLiner).then(() => {
-      Notifications.show({ title: 'Copied!', message: 'Paste in admin PowerShell on each PC', type: 'success' });
-    });
+    const text = (document.getElementById('one-liner')?.textContent || '').trim();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        Notifications.show({ title: 'Copied!', message: 'Paste in admin PowerShell on each PC', type: 'success' });
+      }).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    Notifications.show({ title: 'Copied!', message: 'Paste in admin PowerShell on each PC', type: 'success' });
   }
 
   loadSettings();
