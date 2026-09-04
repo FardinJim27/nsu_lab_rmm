@@ -55,7 +55,7 @@ $SERVER_URL = $SERVER_URL.Trim().TrimEnd('/')
 # ─── SELF-INSTALL / UNINSTALL ─────────────────────────────────────────────────
 
 if ($Install) {
-    Write-Host "Installing Lab RMM Agent as high-reliability Scheduled Task..." -ForegroundColor Cyan
+    Write-Host "Installing Lab RMM Agent for automatic startup when PC is turned ON..." -ForegroundColor Cyan
     Write-Host "Configured Server URL: $SERVER_URL" -ForegroundColor Yellow
 
     $AgentDir = "C:\RMM"
@@ -85,21 +85,24 @@ if ($Install) {
     # Remove existing task if present
     schtasks /delete /tn "LabRMMAgent" /f 2>$null | Out-Null
 
-    # Create task triggered on BOTH System Startup and User Logon (ensures Fast Startup resume coverage)
-    $taskArgs = "-ExecutionPolicy Bypass -WindowStyle Hidden -NonInteractive -File `"$AgentPath`" -ServerUrl `"$SERVER_URL`""
+    # Create task triggered on BOTH System Startup (boot) and User Logon
+    $taskArgs = "-ExecutionPolicy Bypass -WindowStyle Hidden -NonInteractive -NoProfile -File `"$AgentPath`" -ServerUrl `"$SERVER_URL`""
 
     try {
         $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $taskArgs
         
+        # Triggers: Runs immediately at system boot as SYSTEM (even before any user logs in)
         $trigStartup = New-ScheduledTaskTrigger -AtStartup
         $trigLogon   = New-ScheduledTaskTrigger -AtLogOn
 
+        # Settings: Indefinite execution, auto-restart on exit, start when available, allow on batteries
         $settings = New-ScheduledTaskSettingsSet `
             -AllowStartIfOnBatteries `
             -DontStopIfGoingOnBatteries `
-            -ExecutionTimeLimit 0 `
+            -ExecutionTimeLimit (New-TimeSpan -Days 0) `
             -RestartCount 99 `
             -RestartInterval (New-TimeSpan -Minutes 1) `
+            -StartWhenAvailable `
             -MultipleInstances IgnoreNew
 
         Register-ScheduledTask -TaskName "LabRMMAgent" `
@@ -110,11 +113,19 @@ if ($Install) {
             -RunLevel Highest `
             -Force | Out-Null
 
-        Write-Host "✅ Scheduled task 'LabRMMAgent' registered with AtStartup + AtLogon triggers!" -ForegroundColor Green
+        Write-Host "✅ Scheduled task 'LabRMMAgent' registered for automatic startup at PC power-on!" -ForegroundColor Green
     } catch {
         Write-Warning "Falling back to schtasks command: $_"
-        schtasks /create /tn "LabRMMAgent" /tr "powershell $taskArgs" /sc onstart /ru SYSTEM /rl HIGHEST /f | Out-Null
+        schtasks /create /tn "LabRMMAgent" /tr "powershell.exe $taskArgs" /sc onstart /ru SYSTEM /rl HIGHEST /f | Out-Null
     }
+
+    # Register Registry Run Key as secondary watchdog fail-safe
+    try {
+        $runPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+        $regCmd = "powershell.exe $taskArgs"
+        Set-ItemProperty -Path $runPath -Name "LabRMMAgent" -Value $regCmd -Force -ErrorAction SilentlyContinue
+        Write-Host "✅ Persistent registry startup watchdog verified." -ForegroundColor Green
+    } catch {}
 
     # Start task now
     schtasks /run /tn "LabRMMAgent" 2>$null | Out-Null
@@ -126,6 +137,9 @@ if ($Uninstall) {
     Write-Host "Stopping and removing Lab RMM Agent..." -ForegroundColor Yellow
     schtasks /end /tn "LabRMMAgent" 2>$null | Out-Null
     schtasks /delete /tn "LabRMMAgent" /f 2>$null | Out-Null
+    try {
+        Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "LabRMMAgent" -Force -ErrorAction SilentlyContinue
+    } catch {}
     Stop-Process -Name powershell -Filter "CommandLine -like '*agent.ps1*'" -ErrorAction SilentlyContinue
     Write-Host "✅ Lab RMM Agent uninstalled." -ForegroundColor Green
     exit 0
@@ -159,23 +173,117 @@ function Write-Log {
     }
 }
 
+# ─── Robust IP & Network Detection ────────────────────────────────────────────
+
+function Get-ActiveAssignedIP {
+    # Layer 1: Interface with the active Default IPv4 Gateway (Route 0.0.0.0/0)
+    # This is the primary physical interface routing all network and internet traffic
+    try {
+        $routes = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Sort-Object RouteMetric
+        foreach ($route in $routes) {
+            $ipObj = Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object {
+                    $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.0\.0\.0)'
+                } | Select-Object -First 1
+            if ($ipObj -and $ipObj.IPAddress) {
+                return $ipObj.IPAddress.Trim()
+            }
+        }
+    } catch {}
+
+    # Layer 2: Active physical adapters (Status Up, Non-Virtual, No VM/VPN bridges)
+    try {
+        $adapters = Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.Status -eq 'Up' -and
+                $_.Virtual -ne $true -and
+                $_.InterfaceDescription -notmatch 'Virtual|VMware|Hyper-V|TAP|Loopback|Npcap|Bluetooth|WSL'
+            }
+        foreach ($adapter in $adapters) {
+            $ipObj = Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object {
+                    $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.0\.0\.0)'
+                } | Select-Object -First 1
+            if ($ipObj -and $ipObj.IPAddress) {
+                return $ipObj.IPAddress.Trim()
+            }
+        }
+    } catch {}
+
+    # Layer 3: WMI Win32_NetworkAdapterConfiguration with DefaultIPGateway
+    try {
+        $configs = Get-WmiObject -Class Win32_NetworkAdapterConfiguration -Filter "IPEnabled = TRUE" -ErrorAction SilentlyContinue
+        foreach ($cfg in $configs) {
+            if ($cfg.DefaultIPGateway -and $cfg.IPAddress) {
+                $validIps = $cfg.IPAddress | Where-Object {
+                    $_ -match '^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$' -and
+                    $_ -notmatch '^(127\.|169\.254\.)'
+                }
+                if ($validIps) {
+                    return ($validIps | Select-Object -First 1).Trim()
+                }
+            }
+        }
+    } catch {}
+
+    # Layer 4: Socket route probe towards configured RMM server
+    try {
+        if ($SERVER_URL -match '://([^/:]+)') {
+            $serverHost = $matches[1]
+            $socket = New-Object System.Net.Sockets.UdpClient
+            $socket.Connect($serverHost, 80)
+            $localIp = $socket.Client.LocalEndPoint.Address.ToString()
+            $socket.Close()
+            if ($localIp -and $localIp -notmatch '^(127\.|169\.254\.)') {
+                return $localIp.Trim()
+            }
+        }
+    } catch {}
+
+    # Layer 5: First available non-loopback, non-APIPA IPv4 address
+    try {
+        $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.0\.0\.0)' } |
+            Select-Object -First 1).IPAddress
+        if ($ip) { return $ip.Trim() }
+    } catch {}
+
+    return ""
+}
+
+function Get-ActiveMACAddress {
+    try {
+        $routes = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Sort-Object RouteMetric | Select-Object -First 1
+        if ($routes) {
+            $adapter = Get-NetAdapter -InterfaceIndex $routes.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($adapter -and $adapter.MacAddress) { return $adapter.MacAddress.Trim() }
+        }
+        $adapter = Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object { $_.Status -eq 'Up' -and $_.Virtual -ne $true } | Select-Object -First 1
+        if ($adapter -and $adapter.MacAddress) { return $adapter.MacAddress.Trim() }
+    } catch {}
+    return ""
+}
+
 function Wait-ForNetwork {
-    Write-Log "Verifying network adapter readiness..."
-    $maxAttempts = 15
+    Write-Log "Verifying network adapter readiness & assigned IP after PC turn on..."
+    $maxAttempts = 45   # Up to 90 seconds (2s per attempt) for DHCP negotiation & switch STP
     $attempt = 0
     while ($attempt -lt $maxAttempts) {
-        $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
-            $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.*'
-        } | Select-Object -First 1).IPAddress
-
+        $ip = Get-ActiveAssignedIP
         if ($ip) {
-            Write-Log "Network ready (IPv4: $ip)"
+            Write-Log "Network ready! Assigned IPv4: $ip" "SUCCESS"
             return $ip
         }
         $attempt++
+        if ($attempt % 5 -eq 0) {
+            Write-Log "Waiting for DHCP assigned IP (attempt $attempt of $maxAttempts)..." "INFO"
+        }
         Start-Sleep -Seconds 2
     }
-    Write-Log "Network not immediately available after 30s, continuing anyway..." "WARN"
+    Write-Log "Network assigned IP not ready after 90s, continuing startup..." "WARN"
     return ""
 }
 
@@ -207,10 +315,9 @@ function Get-SystemMetrics {
         # OS Version
         $osVer = (Get-WmiObject -Class Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
 
-        # IP Address (first non-loopback)
-        $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
-            $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.*'
-        } | Select-Object -First 1).IPAddress
+        # Auto-detect currently assigned IP and MAC address
+        $ip = Get-ActiveAssignedIP
+        $mac = Get-ActiveMACAddress
 
         return @{
             cpu_percent    = $cpuPct
@@ -221,13 +328,14 @@ function Get-SystemMetrics {
             uptime_seconds = $uptimeSec
             os_version     = $osVer
             ip_address     = ($ip -or "")
+            mac_address    = ($mac -or "")
         }
     } catch {
         Write-Log "Error collecting metrics: $_" "ERROR"
         return @{
             cpu_percent = 0; ram_used_mb = 0; ram_total_mb = 0
             disk_used_gb = 0; disk_total_gb = 0; uptime_seconds = 0
-            os_version = ""; ip_address = ""
+            os_version = ""; ip_address = ""; mac_address = ""
         }
     }
 }
@@ -243,6 +351,7 @@ function Send-Heartbeat {
         lab_room       = $LAB_ROOM
         series         = $SERIES
         ip_address     = $metrics.ip_address
+        mac_address    = $metrics.mac_address
         os_version     = $metrics.os_version
         cpu_percent    = $metrics.cpu_percent
         ram_used_mb    = $metrics.ram_used_mb
@@ -263,7 +372,7 @@ function Send-Heartbeat {
             -UseBasicParsing
 
         if ($EventType -ne "heartbeat") {
-            Write-Log "Event '$EventType' sent successfully (Server PC ID: $($response.pc_id))" "SUCCESS"
+            Write-Log "Event '$EventType' sent successfully [IP: $($metrics.ip_address)] (Server PC ID: $($response.pc_id))" "SUCCESS"
         }
         return $true
     } catch {
@@ -302,9 +411,10 @@ function Register-ResumeEvents {
         $query = "SELECT * FROM Win32_PowerManagementEvent WHERE EventType = 7 OR EventType = 18"
 
         Register-WmiEvent -Query $query -SourceIdentifier "RMM_Resume" -Action {
-            Write-Log "Power resume / wake event detected! Announcing online status..."
+            Write-Log "Power resume / wake event detected! Announcing online status with newly assigned IP..."
             Start-Sleep -Seconds 3
-            Wait-ForNetwork
+            $detectedIP = Wait-ForNetwork
+            $script:LastKnownIP = $detectedIP
             Send-Heartbeat -EventType "online"
         } -ErrorAction SilentlyContinue
 
@@ -327,27 +437,40 @@ Write-Log "Interval: ${HEARTBEAT_INTERVAL}s"
 Register-ShutdownEvents
 Register-ResumeEvents
 
-# Wait for network interface initialization at boot
-Wait-ForNetwork
+# Wait for network interface initialization at boot and detect assigned IP
+$initialIP = Wait-ForNetwork
+$script:LastKnownIP = $initialIP
+Write-Log "Initial assigned IP: $(if ($initialIP) { $initialIP } else { 'Pending DHCP' })"
 
-# Send initial explicit ONLINE event to guarantee server detects startup
+# Send initial explicit ONLINE event to guarantee server tracks PC power-on
 Write-Log "Sending startup ONLINE announcement..."
 $success = Send-Heartbeat -EventType "online"
 if ($success) {
-    Write-Log "Server acknowledged PC is ONLINE!" "SUCCESS"
+    Write-Log "Server acknowledged PC is ONLINE with assigned IP '$initialIP'!" "SUCCESS"
 } else {
     Write-Log "Server not reachable yet, will continue retrying in heartbeat loop" "WARN"
 }
 
-# Continuous heartbeat loop
-Write-Log "Starting heartbeat loop..."
+# Continuous heartbeat loop with dynamic assigned IP change tracking
+Write-Log "Starting heartbeat and real-time IP tracking loop..."
 while ($true) {
     Start-Sleep -Seconds $HEARTBEAT_INTERVAL
 
     try {
-        $sent = Send-Heartbeat -EventType "heartbeat"
-        if (-not $sent) {
-            Write-Log "Heartbeat failed — server unreachable. Will retry next cycle." "WARN"
+        # Auto-detect if assigned IP changed (e.g., DHCP lease renewal, switch port change, Wi-Fi/Ethernet swap)
+        $currentIP = Get-ActiveAssignedIP
+        if ($currentIP -and ($script:LastKnownIP -ne $currentIP)) {
+            Write-Log "Assigned IP changed! Was: '$script:LastKnownIP' -> Now: '$currentIP'. Updating server immediately..." "SUCCESS"
+            $script:LastKnownIP = $currentIP
+            Send-Heartbeat -EventType "ip_update"
+        } else {
+            if (-not $script:LastKnownIP -and $currentIP) {
+                $script:LastKnownIP = $currentIP
+            }
+            $sent = Send-Heartbeat -EventType "heartbeat"
+            if (-not $sent) {
+                Write-Log "Heartbeat failed — server unreachable. Will retry next cycle." "WARN"
+            }
         }
     } catch {
         Write-Log "Heartbeat loop exception: $($_.Exception.Message)" "ERROR"

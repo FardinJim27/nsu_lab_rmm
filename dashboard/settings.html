@@ -148,11 +148,23 @@
 
         <!-- Agent Setup -->
         <div class="card" style="margin-bottom:20px">
-          <div class="card-header"><div class="card-title">🤖 Agent Setup Guide</div></div>
+          <div class="card-header"><div class="card-title">🤖 Agent Setup & Auto-Start Guide</div></div>
           <div class="card-body">
-            <p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">
-              Install the PowerShell agent on each lab PC. It runs silently as a background system task, reports CPU/RAM/disk, detects shutdowns, and announces itself immediately when the PC powers on or resumes.
+            <p style="font-size:13px;color:var(--text-secondary);margin-bottom:14px">
+              The agent runs silently as a background Windows Scheduled Task (<code>LabRMMAgent</code>) under <strong>NT AUTHORITY\SYSTEM</strong>.
             </p>
+
+            <!-- Feature Highlight Badges -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:10px;margin-bottom:16px">
+              <div style="background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--radius-sm);padding:10px 14px">
+                <div style="font-size:12px;font-weight:600;color:var(--status-online);margin-bottom:4px">⚡ Auto-Start on PC Turn ON</div>
+                <div style="font-size:11px;color:var(--text-secondary);line-height:1.4">Starts at system boot before user logon. Wakes on power-on & Fast Startup resume automatically.</div>
+              </div>
+              <div style="background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--radius-sm);padding:10px 14px">
+                <div style="font-size:12px;font-weight:600;color:var(--accent-cyan);margin-bottom:4px">🌐 Auto-Detect Assigned IP</div>
+                <div style="font-size:11px;color:var(--text-secondary);line-height:1.4">Auto-detects active LAN/DHCP IPv4 address, assigns room automatically, and updates the website live.</div>
+              </div>
+            </div>
 
             <!-- Configurable Server URL -->
             <div style="background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--radius-md);padding:14px;margin-bottom:14px">

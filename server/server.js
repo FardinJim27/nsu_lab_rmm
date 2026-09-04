@@ -185,48 +185,59 @@ app.get('/api/summary', (req, res) => {
 
 app.post('/api/heartbeat', async (req, res) => {
   let {
-    hostname, ip_address, os_version,
+    hostname, ip_address, mac_address, os_version,
     lab_room, series,
     cpu_percent, ram_used_mb, ram_total_mb,
     disk_used_gb, disk_total_gb, uptime_seconds,
-    event_type, // optional: 'heartbeat' | 'shutdown' | 'restart'
+    event_type, // optional: 'heartbeat' | 'shutdown' | 'restart' | 'online' | 'startup' | 'ip_update'
   } = req.body;
+
+  // Fallback: If agent didn't detect IP or sent loopback, auto-detect incoming connection IP
+  if (!ip_address || ip_address === '127.0.0.1' || ip_address === '::1' || ip_address === 'localhost') {
+    const rawIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '';
+    const cleanIp = rawIp.split(',')[0].trim().replace(/^.*:/, '');
+    if (cleanIp && cleanIp !== '1' && cleanIp !== '127.0.0.1' && cleanIp !== 'localhost') {
+      ip_address = cleanIp;
+    }
+  }
 
   // ─── Automated IP-based Lab Room Assignment ───────────────────────────────
   // Maps 10.102.X.Y → specific room based on 3rd and 4th octets
-  if (ip_address) {
-    const ipParts = ip_address.split('.');
-    if (ipParts.length === 4) {
-      const oct3 = parseInt(ipParts[2]);
-      const oct4 = parseInt(ipParts[3]);
+  if (!lab_room || lab_room === 'Auto' || lab_room === 'Unknown') {
+    if (ip_address) {
+      const ipParts = ip_address.split('.');
+      if (ipParts.length === 4) {
+        const oct3 = parseInt(ipParts[2]);
+        const oct4 = parseInt(ipParts[3]);
 
-      const ipRoomMap = [
-        // 5-series → LIB604-608
-        { oct3: 5,  min: 11,  max: 55,  room: 'LIB604', series: '5 Series' },
-        { oct3: 5,  min: 56,  max: 100, room: 'LIB605', series: '5 Series' },
-        { oct3: 5,  min: 101, max: 145, room: 'LIB606', series: '5 Series' },
-        { oct3: 5,  min: 146, max: 191, room: 'LIB607', series: '5 Series' },
-        { oct3: 5,  min: 192, max: 236, room: 'LIB608', series: '5 Series' },
-        // 6-series → LIB601
-        { oct3: 6,  min: 211, max: 255, room: 'LIB601', series: '6 Series' },
-        // 15-series → NTR rooms
-        { oct3: 15, min: 11,  max: 55,  room: 'NTR301', series: '15 Series' },
-        { oct3: 15, min: 58,  max: 102, room: 'NTR302', series: '15 Series' },
-        { oct3: 15, min: 105, max: 145, room: 'NTR201', series: '15 Series' },
-        { oct3: 15, min: 152, max: 192, room: 'NTR202', series: '15 Series' },
-        // 16-series → LIB609-611
-        { oct3: 16, min: 11,  max: 55,  room: 'LIB609', series: '16 Series' },
-        { oct3: 16, min: 56,  max: 100, room: 'LIB610', series: '16 Series' },
-        { oct3: 16, min: 146, max: 191, room: 'LIB611', series: '16 Series' },
-      ];
+        const ipRoomMap = [
+          // 5-series → LIB604-608
+          { oct3: 5,  min: 11,  max: 55,  room: 'LIB604', series: '5 Series' },
+          { oct3: 5,  min: 56,  max: 100, room: 'LIB605', series: '5 Series' },
+          { oct3: 5,  min: 101, max: 145, room: 'LIB606', series: '5 Series' },
+          { oct3: 5,  min: 146, max: 191, room: 'LIB607', series: '5 Series' },
+          { oct3: 5,  min: 192, max: 236, room: 'LIB608', series: '5 Series' },
+          // 6-series → LIB601
+          { oct3: 6,  min: 211, max: 255, room: 'LIB601', series: '6 Series' },
+          // 15-series → NTR rooms
+          { oct3: 15, min: 11,  max: 55,  room: 'NTR301', series: '15 Series' },
+          { oct3: 15, min: 58,  max: 102, room: 'NTR302', series: '15 Series' },
+          { oct3: 15, min: 105, max: 145, room: 'NTR201', series: '15 Series' },
+          { oct3: 15, min: 152, max: 192, room: 'NTR202', series: '15 Series' },
+          // 16-series → LIB609-611
+          { oct3: 16, min: 11,  max: 55,  room: 'LIB609', series: '16 Series' },
+          { oct3: 16, min: 56,  max: 100, room: 'LIB610', series: '16 Series' },
+          { oct3: 16, min: 146, max: 191, room: 'LIB611', series: '16 Series' },
+        ];
 
-      const match = ipRoomMap.find(r => r.oct3 === oct3 && oct4 >= r.min && oct4 <= r.max);
-      if (match) {
-        lab_room = match.room;
-        series   = match.series;
-      } else {
-        lab_room = 'OTHERS';
-        series   = 'Other Series';
+        const match = ipRoomMap.find(r => r.oct3 === oct3 && oct4 >= r.min && oct4 <= r.max);
+        if (match) {
+          lab_room = match.room;
+          series   = match.series;
+        } else {
+          lab_room = 'OTHERS';
+          series   = 'Other Series';
+        }
       }
     }
   }
@@ -236,10 +247,16 @@ app.post('/api/heartbeat', async (req, res) => {
   const evType = (event_type || 'heartbeat').toLowerCase();
   const prevPc = db.getPcByHostname(hostname);
   const wasOffline = prevPc && (prevPc.status === 'offline' || prevPc.status === 'restarting');
+  const oldIp = prevPc?.ip_address || '';
+  const oldRoom = prevPc?.lab_room || '';
+  const ipChanged = oldIp && ip_address && (oldIp !== ip_address);
 
-  // Upsert PC record
+  // Upsert PC record with updated IP, MAC, metrics, and room
   const pc = db.upsertPc({
-    hostname, ip_address, os_version,
+    hostname,
+    ip_address: ip_address || (prevPc?.ip_address) || '',
+    mac_address: mac_address || (prevPc?.mac_address) || '',
+    os_version: os_version || (prevPc?.os_version) || '',
     lab_room: lab_room || (prevPc?.lab_room) || 'Unknown',
     series: series || (prevPc?.series) || 'Unknown',
     cpu_percent: parseFloat(cpu_percent) || 0,
@@ -249,6 +266,14 @@ app.post('/api/heartbeat', async (req, res) => {
     disk_total_gb: parseFloat(disk_total_gb) || 0,
     uptime_seconds: parseInt(uptime_seconds) || 0,
   });
+
+  // If assigned IP changed, notify dashboard and record event
+  if (ipChanged) {
+    const alert = db.addAlert(pc.id, hostname, 'ip_change', 'info',
+      `${hostname} assigned IP updated: ${oldIp} → ${ip_address} (${lab_room || pc.lab_room})`);
+    db.addEvent(pc.id, hostname, 'ip_change', `Assigned IP updated from ${oldIp} to ${ip_address}`);
+    broadcast({ type: 'alert', data: alert });
+  }
 
   // Handle event types
   const settings = db.getAllSettings();
@@ -274,21 +299,25 @@ app.post('/api/heartbeat', async (req, res) => {
 
   } else if (evType === 'online' || evType === 'startup') {
     db.updateStatus(hostname, 'online');
-    const alert = db.addAlert(pc.id, hostname, 'online', 'info', `${hostname} is back online (system powered on)`);
-    db.addEvent(pc.id, hostname, 'online', 'PC powered on / agent started');
+    const alert = db.addAlert(pc.id, hostname, 'online', 'info', `${hostname} is online (assigned IP: ${ip_address || 'unknown'})`);
+    db.addEvent(pc.id, hostname, 'online', `PC powered on / agent started with IP ${ip_address || 'unknown'}`);
     broadcast({ type: 'alert', data: alert });
-    notifier.sendSms(`🟢 ONLINE: ${hostname} (${lab_room || pc.lab_room}) is online`).catch(console.error);
+    notifier.sendSms(`🟢 ONLINE: ${hostname} (${lab_room || pc.lab_room}) [${ip_address || ''}] is online`).catch(console.error);
+
+  } else if (evType === 'ip_update') {
+    db.updateStatus(hostname, 'online');
+    db.addEvent(pc.id, hostname, 'ip_update', `IP address updated to ${ip_address}`);
 
   } else {
     // Regular heartbeat
     db.updateStatus(hostname, 'online');
     db.addEvent(pc.id, hostname, 'heartbeat', 'Heartbeat received',
-      { cpu: cpu_percent, ram: ram_used_mb, disk: disk_used_gb });
+      { cpu: cpu_percent, ram: ram_used_mb, disk: disk_used_gb, ip: ip_address });
 
     // Came back online after being offline
     if (wasOffline) {
-      const alert = db.addAlert(pc.id, hostname, 'online', 'info', `${hostname} is back online`);
-      db.addEvent(pc.id, hostname, 'online', 'PC reconnected / back online');
+      const alert = db.addAlert(pc.id, hostname, 'online', 'info', `${hostname} is back online [${ip_address || ''}]`);
+      db.addEvent(pc.id, hostname, 'online', `PC reconnected / back online with IP ${ip_address || 'unknown'}`);
       broadcast({ type: 'alert', data: alert });
     }
 

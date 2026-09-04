@@ -85,8 +85,8 @@ const PCGrid = (() => {
             <div class="metric-label">Disk</div>
           </div>
         </div>
-        <div class="pc-ip">${pc.ip_address || ''} · ↑${uptimeFmt(pc.uptime_seconds)}</div>
-        ` : `<div class="pc-ip" style="color:var(--status-offline);margin-top:8px">⚠ Offline${pc.last_seen ? ' · Last: ' + timeAgo(pc.last_seen) : ''}</div>`}
+        <div class="pc-ip"><span style="font-family:monospace;font-weight:600;color:var(--accent-cyan)">🌐 ${pc.ip_address || 'No IP'}</span> · ↑${uptimeFmt(pc.uptime_seconds)}</div>
+        ` : `<div class="pc-ip" style="color:var(--status-offline);margin-top:8px">${pc.ip_address ? `<span style="color:var(--text-secondary);font-family:monospace;margin-right:6px">🌐 ${pc.ip_address}</span>· ` : ''}⚠ Offline${pc.last_seen ? ' · Last: ' + timeAgo(pc.last_seen) : ''}</div>`}
       </div>`;
   }
 
