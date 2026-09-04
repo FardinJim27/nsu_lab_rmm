@@ -1,0 +1,306 @@
+/**
+ * Lab RMM — PC Grid Renderer
+ * Handles paginated, filtered, virtual-rendered grid of PC cards
+ */
+
+const PCGrid = (() => {
+  // State
+  let allPcs = [];        // Current page of PCs from server
+  let pcMap = {};         // hostname -> pc object (for live updates)
+  let pagination = { page: 1, limit: 50, total: 0, pages: 1 };
+  let filters = { status: '', room: '', series: '', search: '' };
+  let onPcClick = null;
+  let gridEl = null;
+  let paginationEl = null;
+  let isLoading = false;
+  let debounceTimer = null;
+
+  // ─── Helpers ──────────────────────────────────────────────────
+
+  function fmt(n, dec = 0) {
+    return Number(n || 0).toFixed(dec);
+  }
+
+  function pct(used, total) {
+    if (!total) return 0;
+    return Math.round((used / total) * 100);
+  }
+
+  function barClass(val) {
+    if (val >= 90) return 'high';
+    if (val >= 70) return 'warn';
+    return '';
+  }
+
+  function uptimeFmt(sec) {
+    sec = Math.max(0, parseInt(sec) || 0);
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
+
+  function statusLabel(s) {
+    return { online: 'Online', offline: 'Offline', warning: 'Warning', restarting: 'Restarting' }[s] || s;
+  }
+
+  // ─── Card Template ─────────────────────────────────────────────
+
+  function renderCard(pc) {
+    const cpuPct  = parseFloat(pc.cpu_percent || 0);
+    const ramPct  = pct(pc.ram_used_mb, pc.ram_total_mb);
+    const diskPct = pct(pc.disk_used_gb, pc.disk_total_gb);
+
+    return `
+      <div class="pc-card ${pc.status}" data-hostname="${pc.hostname}" data-id="${pc.id}"
+           role="button" tabindex="0" aria-label="PC ${pc.hostname} - ${statusLabel(pc.status)}">
+        <div class="pc-card-header">
+          <div class="pc-hostname" title="${pc.hostname}">${pc.hostname}</div>
+          <div class="status-dot ${pc.status}" title="${statusLabel(pc.status)}"></div>
+        </div>
+        <div class="pc-room">${pc.lab_room || 'Unknown'} · ${pc.series || ''}</div>
+        ${pc.status !== 'offline' ? `
+        <div class="pc-metrics">
+          <div class="pc-metric">
+            <div class="metric-bar-wrap">
+              <div class="metric-bar cpu ${barClass(cpuPct)}" style="width:${cpuPct}%"></div>
+            </div>
+            <div class="metric-value">${fmt(cpuPct)}%</div>
+            <div class="metric-label">CPU</div>
+          </div>
+          <div class="pc-metric">
+            <div class="metric-bar-wrap">
+              <div class="metric-bar ram ${barClass(ramPct)}" style="width:${ramPct}%"></div>
+            </div>
+            <div class="metric-value">${fmt(ramPct)}%</div>
+            <div class="metric-label">RAM</div>
+          </div>
+          <div class="pc-metric">
+            <div class="metric-bar-wrap">
+              <div class="metric-bar disk ${barClass(diskPct)}" style="width:${diskPct}%"></div>
+            </div>
+            <div class="metric-value">${fmt(diskPct)}%</div>
+            <div class="metric-label">Disk</div>
+          </div>
+        </div>
+        <div class="pc-ip">${pc.ip_address || ''} · ↑${uptimeFmt(pc.uptime_seconds)}</div>
+        ` : `<div class="pc-ip" style="color:var(--status-offline);margin-top:8px">⚠ Offline${pc.last_seen ? ' · Last: ' + timeAgo(pc.last_seen) : ''}</div>`}
+      </div>`;
+  }
+
+  function timeAgo(dt) {
+    if (!dt) return '';
+    // Handle both 'YYYY-MM-DDTHH:MM:SS.sssZ' and 'YYYY-MM-DDTHH:MM:SS.sss' (no Z)
+    const ts = dt.endsWith('Z') ? dt : dt + 'Z';
+    const diff = Math.round((Date.now() - new Date(ts).getTime()) / 1000);
+    if (isNaN(diff) || diff < 0) return 'just now';
+    if (diff < 60) return `${diff}s ago`;
+    if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff/3600)}h ago`;
+    return `${Math.floor(diff/86400)}d ago`;
+  }
+
+  // ─── Render Grid ───────────────────────────────────────────────
+
+  function renderGrid() {
+    if (!gridEl) return;
+    if (isLoading) {
+      gridEl.innerHTML = Array(12).fill(0).map(() =>
+        `<div class="pc-card skeleton" style="height:130px"></div>`
+      ).join('');
+      return;
+    }
+    if (allPcs.length === 0) {
+      gridEl.innerHTML = `
+        <div style="grid-column:1/-1;text-align:center;padding:80px 20px;color:var(--text-muted)">
+          <div style="font-size:48px;margin-bottom:16px">🖥️</div>
+          <div style="font-size:16px;font-weight:600;margin-bottom:8px">No PCs found</div>
+          <div style="font-size:13px">Try adjusting your filters or search query</div>
+        </div>`;
+      return;
+    }
+    gridEl.innerHTML = allPcs.map(renderCard).join('');
+
+    // Attach click handlers
+    gridEl.querySelectorAll('.pc-card').forEach(card => {
+      const handler = () => {
+        if (onPcClick) onPcClick(parseInt(card.dataset.id), card.dataset.hostname);
+      };
+      card.addEventListener('click', handler);
+      card.addEventListener('keydown', e => { if (e.key === 'Enter') handler(); });
+    });
+  }
+
+  // ─── Pagination ────────────────────────────────────────────────
+
+  function renderPagination() {
+    if (!paginationEl) return;
+    const { page, pages, total, limit } = pagination;
+    const start = (page - 1) * limit + 1;
+    const end = Math.min(page * limit, total);
+
+    let html = `
+      <span style="font-size:12px;color:var(--text-muted);margin-right:12px">
+        Showing ${start}–${end} of ${total} PCs
+      </span>
+      <button class="page-btn" id="pg-prev" ${page <= 1 ? 'disabled' : ''}>‹</button>`;
+
+    // Page numbers (show limited range)
+    const range = 5;
+    let start_p = Math.max(1, page - Math.floor(range/2));
+    let end_p   = Math.min(pages, start_p + range - 1);
+    if (end_p - start_p < range - 1) start_p = Math.max(1, end_p - range + 1);
+
+    if (start_p > 1)  html += `<button class="page-btn" data-page="1">1</button>${start_p > 2 ? '<span style="color:var(--text-muted);padding:0 4px">…</span>' : ''}`;
+    for (let p = start_p; p <= end_p; p++) {
+      html += `<button class="page-btn ${p === page ? 'active' : ''}" data-page="${p}">${p}</button>`;
+    }
+    if (end_p < pages) html += `${end_p < pages - 1 ? '<span style="color:var(--text-muted);padding:0 4px">…</span>' : ''}<button class="page-btn" data-page="${pages}">${pages}</button>`;
+
+    html += `<button class="page-btn" id="pg-next" ${page >= pages ? 'disabled' : ''}>›</button>`;
+
+    paginationEl.innerHTML = html;
+
+    paginationEl.querySelectorAll('.page-btn[data-page]').forEach(btn => {
+      btn.addEventListener('click', () => goToPage(parseInt(btn.dataset.page)));
+    });
+    const prev = paginationEl.querySelector('#pg-prev');
+    const next = paginationEl.querySelector('#pg-next');
+    if (prev) prev.addEventListener('click', () => goToPage(page - 1));
+    if (next) next.addEventListener('click', () => goToPage(page + 1));
+  }
+
+  function goToPage(page) {
+    if (page < 1 || page > pagination.pages) return;
+    pagination.page = page;
+    fetchPcs();
+  }
+
+  // ─── Fetch from API ────────────────────────────────────────────
+
+  async function fetchPcs() {
+    isLoading = true;
+    renderGrid();
+
+    const params = new URLSearchParams({
+      page:   pagination.page,
+      limit:  pagination.limit,
+      status: filters.status,
+      room:   filters.room,
+      series: filters.series,
+      search: filters.search,
+    });
+
+    try {
+      const res = await fetch(`/api/pcs?${params}`);
+      const data = await res.json();
+      allPcs = data.pcs || [];
+      pagination = { ...pagination, ...data.pagination };
+      allPcs.forEach(pc => { pcMap[pc.hostname] = pc; });
+
+      isLoading = false;
+      renderGrid();
+      renderPagination();
+
+      // Notify app of summary
+      if (data.summary && window.App) window.App.updateSummary(data.summary);
+    } catch (err) {
+      console.error('Failed to fetch PCs:', err);
+      isLoading = false;
+      gridEl.innerHTML = `
+        <div style="grid-column:1/-1;text-align:center;padding:60px;color:var(--status-offline)">
+          <div style="font-size:32px;margin-bottom:12px">⚠️</div>
+          <div>Failed to load PCs. Is the server running?</div>
+          <button class="btn btn-secondary" style="margin-top:16px" onclick="PCGrid.refresh()">Retry</button>
+        </div>`;
+    }
+  }
+
+  // ─── Live Update (from WebSocket) ─────────────────────────────
+
+  function updatePcLive(updatedPc) {
+    const isNew = !pcMap[updatedPc.hostname];
+    pcMap[updatedPc.hostname] = updatedPc;
+
+    const idx = allPcs.findIndex(p => p.hostname === updatedPc.hostname);
+
+    if (idx === -1) {
+      // Brand-new PC just connected (booted) — add it to the grid live
+      if (isNew || updatedPc.status !== 'offline') {
+        allPcs.unshift(updatedPc);
+        // Remove empty state if present
+        const empty = gridEl?.querySelector('[style*="No PCs found"], [style*="grid-column:1/-1"]');
+        if (empty) empty.remove();
+
+        const newCard = document.createElement('div');
+        newCard.innerHTML = renderCard(updatedPc);
+        const newCardEl = newCard.firstElementChild;
+        newCardEl.style.transition = 'box-shadow 0.4s ease, opacity 0.4s ease';
+        newCardEl.style.opacity = '0';
+        gridEl?.prepend(newCardEl);
+        requestAnimationFrame(() => {
+          newCardEl.style.opacity = '1';
+          newCardEl.style.boxShadow = '0 0 0 2px var(--status-online)';
+          setTimeout(() => { newCardEl.style.boxShadow = ''; }, 1200);
+        });
+        newCardEl.addEventListener('click', () => {
+          if (onPcClick) onPcClick(parseInt(newCardEl.dataset.id), newCardEl.dataset.hostname);
+        });
+      }
+      return;
+    }
+
+    allPcs[idx] = updatedPc;
+
+    // Update just that card's DOM
+    const card = gridEl?.querySelector(`[data-hostname="${updatedPc.hostname}"]`);
+    if (card) {
+      const newCard = document.createElement('div');
+      newCard.innerHTML = renderCard(updatedPc);
+      const newCardEl = newCard.firstElementChild;
+
+      // Highlight flash — green for coming online, red for going offline
+      const flashColor = updatedPc.status === 'online' ? 'var(--status-online)'
+                       : updatedPc.status === 'offline' ? 'var(--status-offline)'
+                       : 'var(--accent-purple)';
+      newCardEl.style.transition = 'box-shadow 0.3s ease';
+      card.replaceWith(newCardEl);
+      newCardEl.style.boxShadow = `0 0 0 2px ${flashColor}`;
+      setTimeout(() => { newCardEl.style.boxShadow = ''; }, 800);
+
+      newCardEl.addEventListener('click', () => {
+        if (onPcClick) onPcClick(parseInt(newCardEl.dataset.id), newCardEl.dataset.hostname);
+      });
+    }
+  }
+
+  // ─── Filter / Search ───────────────────────────────────────────
+
+  function setFilter(key, value) {
+    filters[key] = value;
+    pagination.page = 1;
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(fetchPcs, key === 'search' ? 350 : 0);
+  }
+
+  // ─── Init ──────────────────────────────────────────────────────
+
+  function init({ gridEl: _grid, paginationEl: _pg, onPcClick: _cb }) {
+    gridEl = _grid;
+    paginationEl = _pg;
+    onPcClick = _cb;
+    fetchPcs();
+  }
+
+  return {
+    init,
+    refresh: fetchPcs,
+    updatePcLive,
+    setFilter,
+    setLimit: (n) => { pagination.limit = n; pagination.page = 1; fetchPcs(); },
+  };
+})();
+
+window.PCGrid = PCGrid;

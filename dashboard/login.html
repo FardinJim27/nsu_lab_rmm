@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Login — Lab RMM Dashboard</title>
+  <meta name="description" content="Admin login for Lab RMM Dashboard" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔑</text></svg>" />
+  <link rel="stylesheet" href="css/main.css" />
+</head>
+<body>
+<div class="login-page">
+  <div class="login-card">
+
+    <div class="login-logo">
+      <div class="logo-icon">🖥️</div>
+      <div class="logo-text">Lab RMM</div>
+    </div>
+
+    <p class="login-subtitle">Sign in to access the admin dashboard</p>
+
+    <div id="login-error" style="
+      display:none;
+      background:rgba(239,68,68,0.1);
+      border:1px solid rgba(239,68,68,0.3);
+      color:var(--accent-red);
+      padding:10px 14px;
+      border-radius:var(--radius-md);
+      font-size:13px;
+      margin-bottom:16px;
+    "></div>
+
+    <form id="login-form" autocomplete="on">
+      <div class="form-group">
+        <label class="form-label" for="username">Username</label>
+        <input
+          class="form-input"
+          type="text"
+          id="username"
+          name="username"
+          placeholder="admin"
+          autocomplete="username"
+          required
+        />
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="password">Password</label>
+        <div style="position:relative">
+          <input
+            class="form-input"
+            type="password"
+            id="password"
+            name="password"
+            placeholder="Enter password"
+            autocomplete="current-password"
+            required
+            style="padding-right:44px"
+          />
+          <button type="button" id="toggle-pass" aria-label="Toggle password visibility"
+            style="position:absolute;right:12px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:16px">
+            👁
+          </button>
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:8px;height:42px" id="login-btn">
+        Sign In
+      </button>
+    </form>
+
+    <p style="text-align:center;font-size:12px;color:var(--text-muted);margin-top:20px">
+      Default credentials: <code style="color:var(--accent-purple)">admin / admin123</code><br>
+      Change in <code style="color:var(--accent-purple)">/server/.env</code>
+    </p>
+
+    <div style="text-align:center;margin-top:16px">
+      <a href="index.html" style="font-size:13px;color:var(--accent-purple)">← Back to Dashboard</a>
+    </div>
+  </div>
+</div>
+
+<script src="js/notifications.js"></script>
+<script>
+  // Toggle password visibility
+  document.getElementById('toggle-pass').addEventListener('click', function() {
+    const inp = document.getElementById('password');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    this.textContent = inp.type === 'password' ? '👁' : '🙈';
+  });
+
+  // Login form
+  document.getElementById('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('login-btn');
+    const errEl = document.getElementById('login-error');
+    btn.textContent = 'Signing in…';
+    btn.disabled = true;
+    errEl.style.display = 'none';
+
+    const username = document.getElementById('username').value;
+    const password = document.getElementById('password').value;
+
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        Notifications.show({ title: 'Signed in', message: `Welcome back, ${data.username}!`, type: 'success' });
+        setTimeout(() => { window.location.href = 'settings.html'; }, 800);
+      } else {
+        errEl.textContent = data.error || 'Invalid username or password';
+        errEl.style.display = 'block';
+        btn.textContent = 'Sign In';
+        btn.disabled = false;
+      }
+    } catch (err) {
+      errEl.textContent = 'Cannot connect to server. Is it running?';
+      errEl.style.display = 'block';
+      btn.textContent = 'Sign In';
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

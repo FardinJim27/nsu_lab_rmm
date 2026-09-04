@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alerts — Lab RMM Dashboard</title>
+  <meta name="description" content="Alert history and notifications for lab PC monitoring" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔔</text></svg>" />
+  <link rel="stylesheet" href="css/main.css" />
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-icon">🖥️</div>
+      <div class="logo-text">Lab RMM<span>PC Monitor</span></div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Monitor</div>
+      <a href="index.html" class="nav-item" data-nav="index"><span class="nav-icon">📊</span>Dashboard</a>
+      <a href="alerts.html" class="nav-item active" data-nav="alerts">
+        <span class="nav-icon">🔔</span>Alerts
+        <span class="nav-badge alert-nav-badge" id="alert-badge" style="display:none">0</span>
+      </a>
+      <div class="nav-section-label">Management</div>
+      <a href="settings.html" class="nav-item" data-nav="settings"><span class="nav-icon">⚙️</span>Settings</a>
+      <a href="../agent/agent.ps1" download class="nav-item"><span class="nav-icon">📥</span>Download Agent</a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="connection-status connecting" id="connection-status">
+        <div class="dot"></div><span>Connecting…</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="main-content">
+    <header class="topbar">
+      <div class="topbar-title">Alert History</div>
+      <div class="topbar-actions">
+        <button class="btn btn-secondary btn-sm" id="btn-ack-all">✓ Acknowledge All</button>
+        <button class="btn btn-secondary btn-sm" onclick="loadAlerts()">↺ Refresh</button>
+      </div>
+    </header>
+
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Alerts</div>
+          <div class="page-subtitle" id="alert-count-label">Loading…</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <select class="filter-select" id="filter-severity" aria-label="Filter by severity">
+            <option value="">All Severities</option>
+            <option value="critical">🔴 Critical</option>
+            <option value="warning">🟡 Warning</option>
+            <option value="info">🔵 Info</option>
+          </select>
+          <select class="filter-select" id="filter-type" aria-label="Filter by alert type">
+            <option value="">All Types</option>
+            <option value="offline">Offline</option>
+            <option value="shutdown">Shutdown</option>
+            <option value="restart">Restart</option>
+            <option value="cpu">High CPU</option>
+            <option value="disk">Disk Space</option>
+            <option value="online">Back Online</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="alert-list" id="alert-list">
+        <!-- Populated by JS -->
+      </div>
+
+      <div class="pagination" id="alert-pagination"></div>
+    </div>
+  </main>
+</div>
+
+<script src="js/notifications.js"></script>
+<script src="js/app.js"></script>
+<script>
+  let allAlerts = [];
+  let currentPage = 1;
+  let totalAlerts = 0;
+  const PAGE_SIZE = 50;
+  let filterSeverity = '';
+  let filterType = '';
+
+  const ALERT_ICONS = {
+    offline:  '🔴', shutdown: '⚠️', restart: '🔄',
+    online:   '🟢', cpu:      '⚡', disk:    '💾',
+    ram:      '🧠', default:  '📋',
+  };
+
+  const SEV_COLORS = {
+    critical: 'var(--status-offline)',
+    warning:  'var(--status-warning)',
+    info:     'var(--accent-blue)',
+  };
+
+  function timeAgo(dt) {
+    if (!dt) return '';
+    const diff = Math.round((Date.now() - new Date(dt + 'Z').getTime()) / 1000);
+    if (diff < 60) return `${diff}s ago`;
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return `${Math.floor(diff / 86400)}d ago`;
+  }
+
+  async function loadAlerts() {
+    const listEl = document.getElementById('alert-list');
+    listEl.innerHTML = Array(5).fill('<div class="alert-item skeleton" style="height:64px"></div>').join('');
+
+    const params = new URLSearchParams({ page: currentPage, limit: PAGE_SIZE });
+    const res = await fetch(`/api/alerts?${params}`);
+    const data = await res.json();
+
+    allAlerts = data.alerts || [];
+    totalAlerts = data.total || 0;
+    const unack = data.unack || 0;
+
+    document.getElementById('alert-count-label').textContent =
+      `${totalAlerts} total alerts · ${unack} unacknowledged`;
+
+    // Client-side filter
+    let filtered = allAlerts;
+    if (filterSeverity) filtered = filtered.filter(a => a.severity === filterSeverity);
+    if (filterType)     filtered = filtered.filter(a => a.alert_type === filterType);
+
+    renderAlerts(filtered);
+    renderAlertPagination(totalAlerts);
+
+    // Update nav badge
+    document.querySelectorAll('.alert-nav-badge').forEach(b => {
+      b.textContent = unack > 0 ? (unack > 99 ? '99+' : unack) : '';
+      b.style.display = unack > 0 ? 'flex' : 'none';
+    });
+  }
+
+  function renderAlerts(alerts) {
+    const listEl = document.getElementById('alert-list');
+    if (!alerts.length) {
+      listEl.innerHTML = `
+        <div style="text-align:center;padding:80px 20px;color:var(--text-muted)">
+          <div style="font-size:48px;margin-bottom:16px">🔔</div>
+          <div style="font-size:16px;font-weight:600">No alerts</div>
+          <div style="font-size:13px;margin-top:8px">All clear — no alerts match your filter</div>
+        </div>`;
+      return;
+    }
+
+    listEl.innerHTML = alerts.map(a => `
+      <div class="alert-item ${a.severity}" data-id="${a.id}" style="opacity:${a.acknowledged ? 0.55 : 1}">
+        <span class="alert-severity-icon">${ALERT_ICONS[a.alert_type] || ALERT_ICONS.default}</span>
+        <div class="alert-content">
+          <div class="alert-title">${escHtml(a.message)}</div>
+          <div class="alert-meta">
+            <strong>${escHtml(a.hostname)}</strong>
+            · <span class="badge ${a.severity}" style="font-size:10px">${a.severity}</span>
+            · ${a.alert_type}
+            ${a.acknowledged ? '· <span style="color:var(--accent-green);font-size:10px">✓ acknowledged</span>' : ''}
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
+          <div class="alert-time">${timeAgo(a.created_at)}</div>
+          ${!a.acknowledged ? `<button class="btn btn-secondary btn-sm" onclick="acknowledgeAlert(${a.id})">✓ Ack</button>` : ''}
+        </div>
+      </div>`).join('');
+  }
+
+  function renderAlertPagination(total) {
+    const pages = Math.ceil(total / PAGE_SIZE);
+    const pgEl = document.getElementById('alert-pagination');
+    if (pages <= 1) { pgEl.innerHTML = ''; return; }
+
+    let html = `<button class="page-btn" ${currentPage <= 1 ? 'disabled' : ''} onclick="goPage(${currentPage-1})">‹</button>`;
+    for (let p = 1; p <= Math.min(pages, 10); p++) {
+      html += `<button class="page-btn ${p === currentPage ? 'active' : ''}" onclick="goPage(${p})">${p}</button>`;
+    }
+    html += `<button class="page-btn" ${currentPage >= pages ? 'disabled' : ''} onclick="goPage(${currentPage+1})">›</button>`;
+    pgEl.innerHTML = html;
+  }
+
+  function goPage(p) { currentPage = p; loadAlerts(); window.scrollTo(0, 0); }
+
+  async function acknowledgeAlert(id) {
+    await fetch(`/api/alerts/${id}/acknowledge`, { method: 'POST', credentials: 'include' });
+    loadAlerts();
+  }
+
+  document.getElementById('btn-ack-all').addEventListener('click', async () => {
+    await fetch('/api/alerts/acknowledge-all', { method: 'POST', credentials: 'include' });
+    Notifications.show({ title: 'Done', message: 'All alerts acknowledged', type: 'success' });
+    loadAlerts();
+  });
+
+  document.getElementById('filter-severity').addEventListener('change', e => { filterSeverity = e.target.value; renderAlerts(allAlerts); });
+  document.getElementById('filter-type').addEventListener('change', e => { filterType = e.target.value; renderAlerts(allAlerts); });
+
+  function escHtml(s) {
+    return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  loadAlerts();
+</script>
+</body>
+</html>

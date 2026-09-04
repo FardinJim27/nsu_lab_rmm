@@ -1,0 +1,419 @@
+'use strict';
+require('dotenv').config();
+
+const express = require('express');
+const session = require('express-session');
+const cors = require('cors');
+const http = require('http');
+const WebSocket = require('ws');
+
+const path = require('path');
+
+const db = require('./db');
+const notifier = require('./notifier');
+
+const app = express();
+const server = http.createServer(app);
+const wss = new WebSocket.Server({ server });
+
+const PORT = process.env.PORT || 3000;
+
+// ─── Middleware ──────────────────────────────────────────────────────────────
+
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(session({
+  secret: process.env.SESSION_SECRET || 'rmm-secret-key',
+  resave: false,
+  saveUninitialized: false,
+  cookie: { maxAge: 8 * 60 * 60 * 1000 }, // 8 hours
+}));
+
+// Serve dashboard static files
+app.use('/', express.static(path.join(__dirname, '..', 'dashboard')));
+app.use('/pulseway', express.static(path.join(__dirname, '..', 'pulseway')));
+
+// Serve agent script for easy download
+app.get('/agent.ps1', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'agent', 'agent.ps1'));
+});
+
+// ─── WebSocket ───────────────────────────────────────────────────────────────
+
+const wsClients = new Set();
+
+wss.on('connection', (ws) => {
+  wsClients.add(ws);
+  console.log(`🔌 Dashboard client connected (${wsClients.size} total)`);
+
+  // Send initial summary
+  ws.send(JSON.stringify({ type: 'summary', data: db.getStatusSummary() }));
+
+  ws.on('close', () => {
+    wsClients.delete(ws);
+    console.log(`🔌 Client disconnected (${wsClients.size} remaining)`);
+  });
+
+  ws.on('error', () => wsClients.delete(ws));
+});
+
+function broadcast(message) {
+  const payload = JSON.stringify(message);
+  for (const ws of wsClients) {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(payload);
+    }
+  }
+}
+
+// ─── Auth Middleware ─────────────────────────────────────────────────────────
+
+function requireAuth(req, res, next) {
+  if (req.session && req.session.authenticated) return next();
+  res.status(401).json({ error: 'Unauthorized' });
+}
+
+// ─── Auth Routes ─────────────────────────────────────────────────────────────
+
+app.post('/api/login', async (req, res) => {
+  const { username, password } = req.body;
+  const adminUser = process.env.ADMIN_USERNAME || 'admin';
+  const adminPass = process.env.ADMIN_PASSWORD || 'admin123';
+
+  if (username === adminUser && password === adminPass) {
+    req.session.authenticated = true;
+    req.session.username = username;
+    res.json({ success: true, username });
+  } else {
+    res.status(401).json({ error: 'Invalid credentials' });
+  }
+});
+
+app.post('/api/logout', (req, res) => {
+  req.session.destroy();
+  res.json({ success: true });
+});
+
+app.get('/api/me', (req, res) => {
+  if (req.session?.authenticated) {
+    res.json({ authenticated: true, username: req.session.username });
+  } else {
+    res.json({ authenticated: false });
+  }
+});
+
+// ─── PC Routes ───────────────────────────────────────────────────────────────
+
+// GET /api/pcs — paginated list with filtering
+app.get('/api/pcs', (req, res) => {
+  const { status = '', room = '', series = '', search = '', page = 1, limit = 50 } = req.query;
+  const pageNum = Math.max(1, parseInt(page));
+  const limitNum = Math.min(200, Math.max(1, parseInt(limit)));
+  const offset = (pageNum - 1) * limitNum;
+
+  const pcs = db.getPcsPaginated({ status, room, series, search, limit: limitNum, offset });
+  const total = db.countPcs({ status, room, series, search });
+  const summary = db.getStatusSummary();
+
+  res.json({
+    pcs,
+    pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
+    summary,
+  });
+});
+
+// GET /api/pcs/:id — single PC with events
+app.get('/api/pcs/:id', (req, res) => {
+  const pc = db.getPcById(parseInt(req.params.id));
+  if (!pc) return res.status(404).json({ error: 'PC not found' });
+  const events = db.getEvents(pc.id, 100);
+  res.json({ pc, events });
+});
+
+// PATCH /api/pcs/:id — update PC metadata
+app.patch('/api/pcs/:id', requireAuth, (req, res) => {
+  const { lab_room, series, notes } = req.body;
+  db.updatePcMeta(parseInt(req.params.id), lab_room, series, notes || '');
+  const pc = db.getPcById(parseInt(req.params.id));
+  res.json({ pc });
+});
+
+// DELETE /api/pcs/:id
+app.delete('/api/pcs/:id', requireAuth, (req, res) => {
+  db.deletePc(parseInt(req.params.id));
+  res.json({ success: true });
+});
+
+// GET /api/pcs/meta/rooms
+app.get('/api/meta/rooms', (req, res) => {
+  res.json(db.getDistinctRooms());
+});
+
+// GET /api/meta/series
+app.get('/api/meta/series', (req, res) => {
+  res.json(db.getDistinctSeries());
+});
+
+// GET /api/summary
+app.get('/api/summary', (req, res) => {
+  res.json(db.getStatusSummary());
+});
+
+// ─── Heartbeat Route (from PC Agents) ────────────────────────────────────────
+
+app.post('/api/heartbeat', async (req, res) => {
+  let {
+    hostname, ip_address, os_version,
+    lab_room, series,
+    cpu_percent, ram_used_mb, ram_total_mb,
+    disk_used_gb, disk_total_gb, uptime_seconds,
+    event_type, // optional: 'heartbeat' | 'shutdown' | 'restart'
+  } = req.body;
+
+  // ─── Automated IP-based Lab Room Assignment ───────────────────────────────
+  // Maps 10.102.X.Y → specific room based on 3rd and 4th octets
+  if (ip_address) {
+    const ipParts = ip_address.split('.');
+    if (ipParts.length === 4) {
+      const oct3 = parseInt(ipParts[2]);
+      const oct4 = parseInt(ipParts[3]);
+
+      const ipRoomMap = [
+        // 5-series → LIB604-608
+        { oct3: 5,  min: 11,  max: 55,  room: 'LIB604', series: '5 Series' },
+        { oct3: 5,  min: 56,  max: 100, room: 'LIB605', series: '5 Series' },
+        { oct3: 5,  min: 101, max: 145, room: 'LIB606', series: '5 Series' },
+        { oct3: 5,  min: 146, max: 191, room: 'LIB607', series: '5 Series' },
+        { oct3: 5,  min: 192, max: 236, room: 'LIB608', series: '5 Series' },
+        // 6-series → LIB601
+        { oct3: 6,  min: 211, max: 255, room: 'LIB601', series: '6 Series' },
+        // 15-series → NTR rooms
+        { oct3: 15, min: 11,  max: 55,  room: 'NTR301', series: '15 Series' },
+        { oct3: 15, min: 58,  max: 102, room: 'NTR302', series: '15 Series' },
+        { oct3: 15, min: 105, max: 145, room: 'NTR201', series: '15 Series' },
+        { oct3: 15, min: 152, max: 192, room: 'NTR202', series: '15 Series' },
+        // 16-series → LIB609-611
+        { oct3: 16, min: 11,  max: 55,  room: 'LIB609', series: '16 Series' },
+        { oct3: 16, min: 56,  max: 100, room: 'LIB610', series: '16 Series' },
+        { oct3: 16, min: 146, max: 191, room: 'LIB611', series: '16 Series' },
+      ];
+
+      const match = ipRoomMap.find(r => r.oct3 === oct3 && oct4 >= r.min && oct4 <= r.max);
+      if (match) {
+        lab_room = match.room;
+        series   = match.series;
+      } else {
+        lab_room = 'OTHERS';
+        series   = 'Other Series';
+      }
+    }
+  }
+
+  if (!hostname) return res.status(400).json({ error: 'hostname required' });
+
+  const evType = event_type || 'heartbeat';
+  const prevPc = db.getPcByHostname(hostname);
+  const wasOffline = prevPc && prevPc.status === 'offline';
+
+  // Upsert PC record
+  const pc = db.upsertPc({
+    hostname, ip_address, os_version,
+    lab_room: lab_room || (prevPc?.lab_room) || 'Unknown',
+    series: series || (prevPc?.series) || 'Unknown',
+    cpu_percent: parseFloat(cpu_percent) || 0,
+    ram_used_mb: parseInt(ram_used_mb) || 0,
+    ram_total_mb: parseInt(ram_total_mb) || 0,
+    disk_used_gb: parseFloat(disk_used_gb) || 0,
+    disk_total_gb: parseFloat(disk_total_gb) || 0,
+    uptime_seconds: parseInt(uptime_seconds) || 0,
+  });
+
+  // Handle event types
+  const settings = db.getAllSettings();
+  const cpuThreshold = parseFloat(settings.cpu_alert_percent || 90);
+  const diskThreshold = parseFloat(settings.disk_alert_percent || 95);
+
+  if (evType === 'shutdown') {
+    db.updateStatus(hostname, 'offline');
+    const alert = db.addAlert(pc.id, hostname, 'shutdown', 'warning', `${hostname} was shut down`);
+    db.addEvent(pc.id, hostname, 'shutdown', 'PC was shut down');
+    broadcast({ type: 'alert', data: alert });
+    broadcast({ type: 'pc_update', data: { ...pc, status: 'offline' } });
+    notifier.notifyShutdown(pc).catch(console.error);
+    notifier.sendSms(`🔴 SHUTDOWN: ${hostname} (${lab_room || pc.lab_room})`).catch(console.error);
+
+  } else if (evType === 'restart') {
+    db.updateStatus(hostname, 'restarting');
+    const alert = db.addAlert(pc.id, hostname, 'restart', 'info', `${hostname} is restarting`);
+    db.addEvent(pc.id, hostname, 'restart', 'PC is restarting');
+    broadcast({ type: 'alert', data: alert });
+    broadcast({ type: 'pc_update', data: { ...pc, status: 'restarting' } });
+    notifier.notifyRestart(pc).catch(console.error);
+
+  } else {
+    // Regular heartbeat
+    db.addEvent(pc.id, hostname, 'heartbeat', 'Heartbeat received',
+      { cpu: cpu_percent, ram: ram_used_mb, disk: disk_used_gb });
+
+    // Came back online after being offline
+    if (wasOffline) {
+      const alert = db.addAlert(pc.id, hostname, 'online', 'info', `${hostname} is back online`);
+      broadcast({ type: 'alert', data: alert });
+    }
+
+    // CPU threshold check
+    if (parseFloat(cpu_percent) >= cpuThreshold) {
+      const alert = db.addAlert(pc.id, hostname, 'cpu', 'warning',
+        `CPU usage at ${cpu_percent}% on ${hostname}`);
+      broadcast({ type: 'alert', data: alert });
+      notifier.notifyHighCpu(pc).catch(console.error);
+    }
+
+    // Disk threshold check
+    if (disk_total_gb > 0) {
+      const diskPct = (disk_used_gb / disk_total_gb) * 100;
+      if (diskPct >= diskThreshold) {
+        const alert = db.addAlert(pc.id, hostname, 'disk', 'warning',
+          `Disk at ${Math.round(diskPct)}% on ${hostname}`);
+        broadcast({ type: 'alert', data: alert });
+        notifier.notifyHighDisk(pc).catch(console.error);
+      }
+    }
+  }
+
+  // Broadcast updated PC and summary to all dashboard clients
+  const updatedPc = db.getPcByHostname(hostname);
+  broadcast({ type: 'pc_update', data: updatedPc });
+  broadcast({ type: 'summary', data: db.getStatusSummary() });
+  broadcast({ type: 'unack_count', data: db.countUnackAlerts() });
+
+  res.json({ success: true, pc_id: pc.id });
+});
+
+// ─── Alert Routes ────────────────────────────────────────────────────────────
+
+app.get('/api/alerts', (req, res) => {
+  const { page = 1, limit = 100 } = req.query;
+  const pageNum = Math.max(1, parseInt(page));
+  const limitNum = Math.min(500, parseInt(limit));
+  const offset = (pageNum - 1) * limitNum;
+
+  const alerts = db.getAlerts({ limit: limitNum, offset });
+  const total = db.countAlerts();
+  const unack = db.countUnackAlerts();
+
+  res.json({ alerts, total, unack, page: pageNum });
+});
+
+app.post('/api/alerts/:id/acknowledge', requireAuth, (req, res) => {
+  db.acknowledgeAlert(parseInt(req.params.id));
+  broadcast({ type: 'unack_count', data: db.countUnackAlerts() });
+  res.json({ success: true });
+});
+
+app.post('/api/alerts/acknowledge-all', requireAuth, (req, res) => {
+  db.acknowledgeAll();
+  broadcast({ type: 'unack_count', data: 0 });
+  res.json({ success: true });
+});
+
+// ─── Settings Routes ─────────────────────────────────────────────────────────
+
+app.get('/api/settings', requireAuth, (req, res) => {
+  const settings = db.getAllSettings();
+  // Mask password
+  if (settings.smtp_pass) settings.smtp_pass = '••••••••';
+  res.json(settings);
+});
+
+app.post('/api/settings', requireAuth, (req, res) => {
+  const allowed = [
+    'email_enabled', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_pass',
+    'email_from', 'email_to', 'sms_enabled',
+    'offline_threshold', 'cpu_alert_percent', 'ram_alert_percent', 'disk_alert_percent',
+  ];
+  for (const [key, value] of Object.entries(req.body)) {
+    if (allowed.includes(key)) {
+      db.setSetting(key, value);
+    }
+  }
+  notifier.resetTransporter();
+  res.json({ success: true });
+});
+
+// ─── Offline Detection Job ───────────────────────────────────────────────────
+
+function runOfflineCheck() {
+  const settings = db.getAllSettings();
+  const threshold = parseInt(settings.offline_threshold || 90);
+  
+  // Get all PCs that haven't checked in recently, BUT only check real agents
+  const now = Date.now();
+  const rawPcs = db.getAllPcsRaw();
+  const markedOffline = [];
+
+  for (const pc of rawPcs) {
+    // Only check real agents that are currently not marked offline
+    if (pc._real_agent && pc.status !== 'offline') {
+      const lastSeenTime = new Date(pc.last_seen).getTime();
+      const secondsSince = (now - lastSeenTime) / 1000;
+      
+      if (secondsSince > threshold) {
+        pc.status = 'offline';
+        markedOffline.push(pc);
+      }
+    }
+  }
+
+  // Note: db.js periodically persists the pcs array every 60s, so we don't need to manually save
+
+  for (const pc of markedOffline) {
+    console.log(`⚠️  ${pc.hostname} marked offline (no heartbeat for ${threshold}s)`);
+    const fullPc = db.getPcById(pc.id);
+    const alert = db.addAlert(pc.id, pc.hostname, 'offline', 'critical',
+      `${pc.hostname} went offline (no heartbeat)`);
+    db.addEvent(pc.id, pc.hostname, 'offline', 'PC went offline — no heartbeat received');
+
+    broadcast({ type: 'pc_update', data: fullPc });
+    broadcast({ type: 'alert', data: alert });
+    broadcast({ type: 'summary', data: db.getStatusSummary() });
+    broadcast({ type: 'unack_count', data: db.countUnackAlerts() });
+
+    notifier.notifyOffline(fullPc).catch(console.error);
+    notifier.sendSms(`🔴 OFFLINE: ${pc.hostname}`).catch(console.error);
+  }
+}
+
+// Run offline check every 30 seconds
+setInterval(runOfflineCheck, 30 * 1000);
+
+// ─── Simulated Live Updates (for demo mode) ───────────────────────────────────
+
+// Broadcast live metric updates for demo realism (db.js handles the actual mutation)
+function broadcastDemoUpdates() {
+  const onlinePcs = db.getAllPcsRaw().filter(p => p.status === 'online');
+  const sample = onlinePcs.slice(0, 15);
+  for (const pc of sample) {
+    broadcast({ type: 'pc_update', data: pc });
+  }
+  broadcast({ type: 'summary', data: db.getStatusSummary() });
+}
+
+setInterval(broadcastDemoUpdates, 10 * 1000);
+
+// ─── Start Server ─────────────────────────────────────────────────────────────
+
+server.listen(PORT, () => {
+  console.log('');
+  console.log('╔══════════════════════════════════════════╗');
+  console.log('║     Lab RMM Dashboard Server             ║');
+  console.log('╠══════════════════════════════════════════╣');
+  console.log(`║  HTTP  →  http://localhost:${PORT}           ║`);
+  console.log(`║  WS    →  ws://localhost:${PORT}             ║`);
+  console.log(`║  Dashboard → http://localhost:${PORT}/       ║`);
+  console.log('╚══════════════════════════════════════════╝');
+  console.log('');
+  console.log('📊 RMM Server is running. Open dashboard in browser.');
+  console.log('💡 Agent heartbeat endpoint: POST /api/heartbeat');
+});

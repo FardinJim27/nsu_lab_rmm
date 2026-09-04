@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+server/node_modules/
+
+# Environment configuration
+.env
+.env.*
+server/.env
+!server/.env.example
+
+# Runtime & dynamic data
+server/data/*.json
+!server/data/.gitkeep
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
