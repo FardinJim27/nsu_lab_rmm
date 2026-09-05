@@ -1,8 +1,8 @@
-# ==============================================================================
-# Lab RMM Agent — PowerShell
+﻿# ==============================================================================
+# Lab RMM Agent -- PowerShell
 # Install on each lab PC to send heartbeats and event reports to the RMM server
 # ==============================================================================
-# QUICK INSTALL — always fetches the LATEST agent from the server (run as Admin):
+# QUICK INSTALL -- always fetches the LATEST agent from the server (run as Admin):
 #   powershell -ExecutionPolicy Bypass -Command "New-Item -ItemType Directory -Force -Path 'C:\RMM'; Invoke-WebRequest -Uri 'http://10.102.11.213:3000/agent.ps1' -OutFile 'C:\RMM\agent.ps1' -UseBasicParsing; Unblock-File 'C:\RMM\agent.ps1'; powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install -ServerUrl 'http://10.102.11.213:3000'"
 #
 # RE-INSTALL / FORCE UPDATE (on a PC that already has it, run as Admin):
@@ -23,7 +23,7 @@ try {
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 }
 
-# ─── CONFIGURATION ────────────────────────────────────────────────────────────
+# --- CONFIGURATION ------------------------------------------------------------
 $SERVER_URL         = "http://10.102.11.213:3000"   # Default fallback URL
 $LAB_ROOM           = "Auto"                       # (Automatically set by server based on IP)
 $SERIES             = "Auto"                       # (Automatically set by server based on IP)
@@ -48,9 +48,9 @@ if ($ServerUrl -and ($ServerUrl.Trim().Length -gt 0)) {
 }
 
 $SERVER_URL = $SERVER_URL.Trim().TrimEnd('/')
-# ──────────────────────────────────────────────────────────────────────────────
+# ------------------------------------------------------------------------------
 
-# ─── SELF-INSTALL / UNINSTALL ─────────────────────────────────────────────────
+# --- SELF-INSTALL / UNINSTALL -------------------------------------------------
 
 if ($Install) {
     Write-Host "Installing Lab RMM Agent for automatic startup when PC is turned ON..." -ForegroundColor Cyan
@@ -64,9 +64,9 @@ if ($Install) {
         New-Item -ItemType Directory -Path $AgentDir -Force | Out-Null
     }
 
-    # ── FORCE-DOWNLOAD latest agent from server ────────────────────────────────
+    # -- FORCE-DOWNLOAD latest agent from server --------------------------------
     # Always pulls fresh code so every (re-)install uses the newest version.
-    Write-Host "⬇  Downloading latest agent.ps1 from $SERVER_URL ..." -ForegroundColor Cyan
+    Write-Host "[DOWNLOAD]  Downloading latest agent.ps1 from $SERVER_URL ..." -ForegroundColor Cyan
     $downloaded = $false
     try {
         Invoke-WebRequest -Uri "$SERVER_URL/agent.ps1" `
@@ -75,13 +75,13 @@ if ($Install) {
             Move-Item -Path $AgentTmp -Destination $AgentPath -Force
             Unblock-File -Path $AgentPath -ErrorAction SilentlyContinue
             $downloaded = $true
-            Write-Host "✅ Downloaded and replaced agent.ps1 with the latest version from server." -ForegroundColor Green
+            Write-Host "[OK] Downloaded and replaced agent.ps1 with the latest version from server." -ForegroundColor Green
         } else {
             Remove-Item $AgentTmp -Force -ErrorAction SilentlyContinue
-            Write-Host "⚠  Download returned empty file — keeping existing agent.ps1." -ForegroundColor Yellow
+            Write-Host "[!]  Download returned empty file -- keeping existing agent.ps1." -ForegroundColor Yellow
         }
     } catch {
-        Write-Host "⚠  Could not reach server to download latest agent ($($_.Exception.Message))." -ForegroundColor Yellow
+        Write-Host "[!]  Could not reach server to download latest agent ($($_.Exception.Message))." -ForegroundColor Yellow
         # If agent doesn't exist locally yet, copy from the script being run
         if (-not (Test-Path $AgentPath) -and $PSCommandPath -and ($PSCommandPath -ne $AgentPath)) {
             Copy-Item -Path $PSCommandPath -Destination $AgentPath -Force
@@ -90,7 +90,7 @@ if ($Install) {
         }
     }
 
-    # ── Save persistent config ─────────────────────────────────────────────────
+    # -- Save persistent config -------------------------------------------------
     try {
         @{
             server_url = $SERVER_URL
@@ -100,7 +100,7 @@ if ($Install) {
         } | ConvertTo-Json | Set-Content -Path "$AgentDir\config.json" -Force -ErrorAction SilentlyContinue
     } catch {}
 
-    # ── Register Scheduled Task ────────────────────────────────────────────────
+    # -- Register Scheduled Task ------------------------------------------------
     $taskArgs = "-ExecutionPolicy Bypass -WindowStyle Hidden -NonInteractive -NoProfile -File `"$AgentPath`" -ServerUrl `"$SERVER_URL`""
 
     # Remove existing task if present
@@ -131,22 +131,22 @@ if ($Install) {
             -RunLevel Highest `
             -Force | Out-Null
 
-        Write-Host "✅ Scheduled task 'LabRMMAgent' registered for automatic startup at PC power-on!" -ForegroundColor Green
+        Write-Host "[OK] Scheduled task 'LabRMMAgent' registered for automatic startup at PC power-on!" -ForegroundColor Green
     } catch {
         Write-Warning "Falling back to schtasks command: $_"
         schtasks /create /tn "LabRMMAgent" /tr "powershell.exe $taskArgs" /sc onstart /ru SYSTEM /rl HIGHEST /f | Out-Null
     }
 
-    # ── Secondary registry watchdog ────────────────────────────────────────────
+    # -- Secondary registry watchdog --------------------------------------------
     try {
         $runPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
         Set-ItemProperty -Path $runPath -Name "LabRMMAgent" -Value "powershell.exe $taskArgs" -Force -ErrorAction SilentlyContinue
-        Write-Host "✅ Persistent registry startup watchdog set." -ForegroundColor Green
+        Write-Host "[OK] Persistent registry startup watchdog set." -ForegroundColor Green
     } catch {}
 
     # Start task immediately
     schtasks /run /tn "LabRMMAgent" 2>$null | Out-Null
-    Write-Host "✅ Lab RMM Agent installed and started successfully!" -ForegroundColor Green
+    Write-Host "[OK] Lab RMM Agent installed and started successfully!" -ForegroundColor Green
     exit 0
 }
 
@@ -158,11 +158,11 @@ if ($Uninstall) {
         Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "LabRMMAgent" -Force -ErrorAction SilentlyContinue
     } catch {}
     Stop-Process -Name powershell -Filter "CommandLine -like '*agent.ps1*'" -ErrorAction SilentlyContinue
-    Write-Host "✅ Lab RMM Agent uninstalled." -ForegroundColor Green
+    Write-Host "[OK] Lab RMM Agent uninstalled." -ForegroundColor Green
     exit 0
 }
 
-# ─── SINGLE INSTANCE MUTEX ────────────────────────────────────────────────────
+# --- SINGLE INSTANCE MUTEX ----------------------------------------------------
 # Prevents multiple background copies from running concurrently
 $mutexName = "Global\LabRMMAgent_Mutex"
 $createdNew = $false
@@ -190,7 +190,7 @@ function Write-Log {
     }
 }
 
-# ─── Robust IP & Network Detection ────────────────────────────────────────────
+# --- Robust IP & Network Detection --------------------------------------------
 
 function Get-ActiveAssignedIP {
     # Layer 1: Interface with the active Default IPv4 Gateway (Route 0.0.0.0/0)
@@ -428,7 +428,7 @@ function Send-Heartbeat {
     }
 }
 
-# ─── Self-Update Check ────────────────────────────────────────────────────────
+# --- Self-Update Check --------------------------------------------------------
 # Periodically pulls a fresh copy of agent.ps1 from the server.
 # If the downloaded file differs from the running script, it replaces itself
 # and restarts the scheduled task so the new version takes effect.
@@ -459,14 +459,14 @@ function Invoke-SelfUpdate {
         $curHash  = (Get-FileHash $AgentPath -Algorithm MD5 -ErrorAction SilentlyContinue).Hash
 
         if ($newHash -ne $curHash) {
-            Write-Log "🔄 New agent version detected — replacing and restarting..." "SUCCESS"
+            Write-Log "[UPDATE] New agent version detected -- replacing and restarting..." "SUCCESS"
             Move-Item -Path $AgentTmp -Destination $AgentPath -Force
             Unblock-File -Path $AgentPath -ErrorAction SilentlyContinue
             # Restart the scheduled task to load the new script
             schtasks /end /tn "LabRMMAgent" 2>$null | Out-Null
             Start-Sleep -Seconds 2
             schtasks /run /tn "LabRMMAgent" 2>$null | Out-Null
-            # Exit this (old) instance — the new one will take over
+            # Exit this (old) instance -- the new one will take over
             exit 0
         } else {
             Remove-Item $AgentTmp -Force -ErrorAction SilentlyContinue
@@ -478,7 +478,7 @@ function Invoke-SelfUpdate {
     }
 }
 
-# ─── System Shutdown / Restart Detection via WMI ───────────────────────────────
+# --- System Shutdown / Restart Detection via WMI -------------------------------
 
 function Register-ShutdownEvents {
     try {
@@ -498,7 +498,7 @@ function Register-ShutdownEvents {
     }
 }
 
-# ─── Fast Startup / Sleep Resume Detection via WMI ────────────────────────────
+# --- Fast Startup / Sleep Resume Detection via WMI ----------------------------
 
 function Register-ResumeEvents {
     try {
@@ -521,7 +521,7 @@ function Register-ResumeEvents {
     }
 }
 
-# ─── Main Execution ───────────────────────────────────────────────────────────
+# --- Main Execution -----------------------------------------------------------
 
 Write-Log "=== Lab RMM Agent starting ==="
 Write-Log "Server:   $SERVER_URL"
@@ -569,7 +569,7 @@ while ($true) {
             }
             $sent = Send-Heartbeat -EventType "heartbeat"
             if (-not $sent) {
-                Write-Log "Heartbeat failed — server unreachable. Will retry next cycle." "WARN"
+                Write-Log "Heartbeat failed -- server unreachable. Will retry next cycle." "WARN"
             }
         }
     } catch {
