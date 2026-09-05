@@ -226,6 +226,8 @@ app.post('/api/heartbeat', async (req, res) => {
 
   if (Array.isArray(ip_address)) ip_address = ip_address[0];
   if (typeof ip_address !== 'string') ip_address = String(ip_address || '');
+  if (ip_address === 'true' || ip_address === 'false') ip_address = '';
+  if (mac_address === 'true' || mac_address === true) mac_address = '';
 
   // Fallback: If agent didn't detect IP or sent loopback, auto-detect incoming connection IP
   if (!ip_address || ip_address === '127.0.0.1' || ip_address === '::1' || ip_address === 'localhost') {
@@ -273,7 +275,13 @@ app.post('/api/heartbeat', async (req, res) => {
           lab_room = 'OTHERS';
           series   = 'Other Series';
         }
+      } else {
+        lab_room = 'OTHERS';
+        series   = 'Other Series';
       }
+    } else {
+      lab_room = 'OTHERS';
+      series   = 'Other Series';
     }
   }
 

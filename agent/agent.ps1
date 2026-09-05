@@ -377,8 +377,8 @@ function Get-SystemMetrics {
             disk_total_gb  = $diskTotalGB
             uptime_seconds = $uptimeSec
             os_version     = $osVer
-            ip_address     = ($ip  -or '')
-            mac_address    = ($mac -or '')
+            ip_address     = if ($ip) { $ip } else { '' }
+            mac_address    = if ($mac) { $mac } else { '' }
             manufacturer   = $manufacturer
             model          = $model
             logged_user    = $loggedUser
