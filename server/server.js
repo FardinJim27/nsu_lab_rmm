@@ -447,20 +447,6 @@ function runOfflineCheck() {
 // Run offline check every 30 seconds
 setInterval(runOfflineCheck, 30 * 1000);
 
-// ─── Simulated Live Updates (for demo mode) ───────────────────────────────────
-
-// Broadcast live metric updates for demo realism (db.js handles the actual mutation)
-function broadcastDemoUpdates() {
-  const onlinePcs = db.getAllPcsRaw().filter(p => p.status === 'online');
-  const sample = onlinePcs.slice(0, 15);
-  for (const pc of sample) {
-    broadcast({ type: 'pc_update', data: pc });
-  }
-  broadcast({ type: 'summary', data: db.getStatusSummary() });
-}
-
-setInterval(broadcastDemoUpdates, 10 * 1000);
-
 // ─── Start Server ─────────────────────────────────────────────────────────────
 
 server.listen(PORT, '0.0.0.0', () => {

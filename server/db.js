@@ -35,10 +35,19 @@ function saveJson(file, data) {
 
 // ─── In-Memory Collections ────────────────────────────────────────────────────
 
-let pcs      = loadJson(PC_FILE,  []);   // Array of PC objects
-let events   = loadJson(EVT_FILE, []);   // Array of event objects  
-let alerts   = loadJson(ALT_FILE, []);   // Array of alert objects
+// Only retain PCs and telemetry that were reported by real agent.ps1 clients
+let rawPcs   = loadJson(PC_FILE,  []);
+let pcs      = rawPcs.filter(p => p && p._real_agent === true);
+let rawEvts  = loadJson(EVT_FILE, []);
+let events   = rawEvts.filter(e => pcs.some(p => p.id === e.pc_id));
+let rawAlts  = loadJson(ALT_FILE, []);
+let alerts   = rawAlts.filter(a => pcs.some(p => p.id === a.pc_id));
 let settings = loadJson(SET_FILE, {});   // Key-value settings
+
+// Clean stored json files on disk
+saveJson(PC_FILE,  pcs);
+saveJson(EVT_FILE, events);
+saveJson(ALT_FILE, alerts);
 
 // Auto-increment counters
 let pcIdCounter  = pcs.length      ? Math.max(...pcs.map(p => p.id))      + 1 : 1;
@@ -66,112 +75,20 @@ for (const [k, v] of Object.entries(defaultSettings)) {
 }
 saveJson(SET_FILE, settings);
 
-// ─── Seed Demo Data ───────────────────────────────────────────────────────────
-
-const DEMO_STATUSES = ['online','online','online','online','online','offline','warning','restarting'];
-
-function refreshLastSeen() {
-  // On every startup, freshen last_seen AND re-randomise statuses for demo PCs
-  // so the offline detector doesn't immediately flag everything as offline.
-  const now = new Date().toISOString();
-  for (const pc of pcs) {
-    pc.last_seen = now;
-    // Only re-randomise if this is a demo PC (no real agent has ever checked in)
-    // Real agent PCs will update their own status via heartbeat.
-    if (!pc._real_agent) {
-      pc.status = DEMO_STATUSES[Math.floor(Math.random() * DEMO_STATUSES.length)];
-    }
-  }
-  saveJson(PC_FILE, pcs);
-}
-
-function seedDemoData() {
-  if (pcs.length > 0) { refreshLastSeen(); return; }
-  console.log('🌱 Seeding 650 demo PCs…');
-
-  const rooms   = ['LIB601', 'LIB602', 'LIB603', 'LIB604', 'LIB605', 'LIB606', 'LIB607', 'LIB608', 'LIB609', 'LIB610', 'LIB611', 'NTR201', 'NTR202', 'NTR301', 'NTR302'];
-  const series  = ['Dell-OptiPlex','HP-EliteDesk','Lenovo-ThinkCentre','Acer-Veriton','ASUS-ExpertCenter'];
-  const oses    = ['Windows 10 Pro 22H2','Windows 11 Pro 23H2','Windows 10 Education'];
-  const statuses= ['online','online','online','online','online','offline','warning','restarting'];
-
-  const now = new Date().toISOString();
-  let id = 1;
-
-  for (let r = 0; r < rooms.length; r++) {
-    const room    = rooms[r];
-    const pcCount = r < 5 ? 44 : 43; // 5 * 44 + 10 * 43 = 650 PCs total
-    for (let i = 1; i <= pcCount; i++) {
-      const status   = statuses[Math.floor(Math.random() * statuses.length)];
-      const cpu      = Math.round(Math.random() * 80 * 10) / 10;
-      const ramUsed  = Math.round(2048 + Math.random() * 6144);
-      const diskUsed = Math.round((50 + Math.random() * 200) * 10) / 10;
-      pcs.push({
-        id,
-        hostname:       `${room}-PC-${String(i).padStart(3,'0')}`,
-        ip_address:     `192.168.${r+1}.${i}`,
-        mac_address:    '',
-        os_version:     oses[Math.floor(Math.random() * oses.length)],
-        lab_room:       room,
-        series:         series[r % series.length],
-        status,
-        cpu_percent:    cpu,
-        ram_used_mb:    ramUsed,
-        ram_total_mb:   8192,
-        disk_used_gb:   diskUsed,
-        disk_total_gb:  500,
-        uptime_seconds: Math.round(Math.random() * 86400 * 7),
-        last_seen:      now,
-        registered_at:  now,
-        notes:          '',
-      });
-      id++;
-    }
-  }
-
-  pcIdCounter = id;
-
-  // Seed 50 sample alerts
-  const alertTypes = [
-    { type:'offline',  sev:'critical', msg:'PC went offline unexpectedly' },
-    { type:'shutdown', sev:'warning',  msg:'PC was shut down' },
-    { type:'restart',  sev:'info',     msg:'PC was restarted' },
-    { type:'cpu',      sev:'warning',  msg:'CPU usage exceeded 90%' },
-    { type:'disk',     sev:'warning',  msg:'Disk usage exceeded 95%' },
-  ];
-  for (let i = 0; i < 50; i++) {
-    const pc  = pcs[Math.floor(Math.random() * Math.min(20, pcs.length))];
-    const a   = alertTypes[Math.floor(Math.random() * alertTypes.length)];
-    const ago = new Date(Date.now() - Math.random() * 7 * 86400 * 1000).toISOString();
-    alerts.push({
-      id: altIdCounter++,
-      pc_id: pc.id,
-      hostname: pc.hostname,
-      alert_type: a.type,
-      severity: a.sev,
-      message: a.msg,
-      acknowledged: 0,
-      created_at: ago,
-    });
-  }
-  alerts.sort((a, b) => b.created_at.localeCompare(a.created_at));
-
-  saveJson(PC_FILE,  pcs);
-  saveJson(ALT_FILE, alerts);
-  console.log(`✅ Seeded ${pcs.length} PCs and ${alerts.length} alerts.`);
-}
-
-seedDemoData();
+// ─── Agent Data Only (No Mock/Seed PCs) ──────────────────────────────────────
+// This dashboard exclusively displays PCs where the agent.ps1 script was downloaded and run.
+// No synthetic or demo PCs are ever generated or loaded.
 
 // ─── PC Helpers ───────────────────────────────────────────────────────────────
 
 function getPcByHostname(hostname) {
   if (!hostname) return null;
   const h = String(hostname).trim().toLowerCase();
-  return pcs.find(p => p.hostname && String(p.hostname).trim().toLowerCase() === h) || null;
+  return pcs.find(p => p.hostname && String(p.hostname).trim().toLowerCase() === h && p._real_agent) || null;
 }
 
 function getPcById(id) {
-  return pcs.find(p => p.id === parseInt(id)) || null;
+  return pcs.find(p => p.id === parseInt(id) && p._real_agent) || null;
 }
 
 function upsertPc(data) {
@@ -184,16 +101,18 @@ function upsertPc(data) {
   if (pc) {
     Object.assign(pc, {
       ip_address:     data.ip_address    ?? pc.ip_address,
+      mac_address:    data.mac_address   ?? pc.mac_address,
       os_version:     data.os_version    ?? pc.os_version,
       lab_room:       data.lab_room      || pc.lab_room,
       series:         data.series        || pc.series,
       status:         'online',
       _real_agent:    true,
+      agent_source:   'agent.ps1',
       cpu_percent:    parseFloat(data.cpu_percent)    || 0,
       ram_used_mb:    parseInt(data.ram_used_mb)      || 0,
-      ram_total_mb:   parseInt(data.ram_total_mb)     || pc.ram_total_mb,
+      ram_total_mb:   parseInt(data.ram_total_mb)     || pc.ram_total_mb || 8192,
       disk_used_gb:   parseFloat(data.disk_used_gb)   || 0,
-      disk_total_gb:  parseFloat(data.disk_total_gb)  || pc.disk_total_gb,
+      disk_total_gb:  parseFloat(data.disk_total_gb)  || pc.disk_total_gb || 500,
       uptime_seconds: parseInt(data.uptime_seconds)   || 0,
       last_seen: now,
     });
@@ -202,17 +121,18 @@ function upsertPc(data) {
       id: pcIdCounter++,
       hostname:       String(hostname).trim(),
       ip_address:     data.ip_address    || '',
-      mac_address:    '',
+      mac_address:    data.mac_address   || '',
       os_version:     data.os_version    || '',
       lab_room:       data.lab_room      || 'Unknown',
       series:         data.series        || 'Unknown',
       status:         'online',
       _real_agent:    true,
+      agent_source:   'agent.ps1',
       cpu_percent:    parseFloat(data.cpu_percent)    || 0,
       ram_used_mb:    parseInt(data.ram_used_mb)      || 0,
-      ram_total_mb:   parseInt(data.ram_total_mb)     || 0,
+      ram_total_mb:   parseInt(data.ram_total_mb)     || 8192,
       disk_used_gb:   parseFloat(data.disk_used_gb)   || 0,
-      disk_total_gb:  parseFloat(data.disk_total_gb)  || 0,
+      disk_total_gb:  parseFloat(data.disk_total_gb)  || 500,
       uptime_seconds: parseInt(data.uptime_seconds)   || 0,
       last_seen: now,
       registered_at: now,
@@ -249,7 +169,7 @@ function deletePc(id) {
 // ─── Query / Filter PCs ───────────────────────────────────────────────────────
 
 function getPcsPaginated({ status='', room='', series='', search='', limit=50, offset=0 }) {
-  let result = pcs;
+  let result = pcs.filter(p => p && p._real_agent === true);
   if (status) result = result.filter(p => p.status === status);
   if (room)   result = result.filter(p => p.lab_room === room);
   if (series) result = result.filter(p => p.series === series);
@@ -270,7 +190,7 @@ function getPcsPaginated({ status='', room='', series='', search='', limit=50, o
 }
 
 function countPcs({ status='', room='', series='', search='' }) {
-  let result = pcs;
+  let result = pcs.filter(p => p && p._real_agent === true);
   if (status) result = result.filter(p => p.status === status);
   if (room)   result = result.filter(p => p.lab_room === room);
   if (series) result = result.filter(p => p.series === series);
@@ -284,11 +204,12 @@ function countPcs({ status='', room='', series='', search='' }) {
 }
 
 function getStatusSummary() {
-  const total      = pcs.length;
-  const online     = pcs.filter(p => p.status === 'online').length;
-  const offline    = pcs.filter(p => p.status === 'offline').length;
-  const warning    = pcs.filter(p => p.status === 'warning').length;
-  const restarting = pcs.filter(p => p.status === 'restarting').length;
+  const realPcs    = pcs.filter(p => p && p._real_agent === true);
+  const total      = realPcs.length;
+  const online     = realPcs.filter(p => p.status === 'online').length;
+  const offline    = realPcs.filter(p => p.status === 'offline').length;
+  const warning    = realPcs.filter(p => p.status === 'warning').length;
+  const restarting = realPcs.filter(p => p.status === 'restarting').length;
   return { total, online, offline, warning, restarting };
 }
 
@@ -296,7 +217,7 @@ function markOffline(thresholdSeconds) {
   const cutoff = new Date(Date.now() - thresholdSeconds * 1000).toISOString();
   const markedOffline = [];
   for (const pc of pcs) {
-    if (pc.status !== 'offline' && pc.last_seen && pc.last_seen < cutoff) {
+    if (pc && pc._real_agent && pc.status !== 'offline' && pc.last_seen && pc.last_seen < cutoff) {
       pc.status = 'offline';
       markedOffline.push({ id: pc.id, hostname: pc.hostname });
     }
@@ -305,8 +226,8 @@ function markOffline(thresholdSeconds) {
   return markedOffline;
 }
 
-function getDistinctRooms()  { return [...new Set(pcs.map(p => p.lab_room))].sort(); }
-function getDistinctSeries() { return [...new Set(pcs.map(p => p.series))].sort(); }
+function getDistinctRooms()  { return [...new Set(pcs.filter(p => p && p._real_agent).map(p => p.lab_room).filter(Boolean))].sort(); }
+function getDistinctSeries() { return [...new Set(pcs.filter(p => p && p._real_agent).map(p => p.series).filter(Boolean))].sort(); }
 
 // ─── Events ──────────────────────────────────────────────────────────────────
 
@@ -375,21 +296,7 @@ function getSetting(key)         { return settings[key] ?? null; }
 function setSetting(key, value)  { settings[key] = String(value); saveJson(SET_FILE, settings); }
 function getAllSettings()         { return { ...settings }; }
 
-// ─── Periodic Live Demo Updates (for demo mode realism) ──────────────────────
-// Slowly drift PC metrics so the dashboard feels alive with demo data
-let _demoTick = 0;
-function tickDemoMetrics() {
-  const onlinePcs = pcs.filter(p => p.status === 'online');
-  const sample = onlinePcs.slice(_demoTick % Math.max(1, onlinePcs.length - 20), (_demoTick % Math.max(1, onlinePcs.length - 20)) + 20);
-  _demoTick++;
-  for (const pc of sample) {
-    pc.cpu_percent    = Math.round(Math.max(0, Math.min(100, pc.cpu_percent + (Math.random()*10-5))) * 10) / 10;
-    pc.ram_used_mb    = Math.round(Math.max(1024, Math.min(pc.ram_total_mb, pc.ram_used_mb + (Math.random()*200-100))));
-    pc.uptime_seconds = (pc.uptime_seconds || 0) + 10;
-  }
-}
-// Don't persist demo ticks — only flush every 60s to avoid I/O churn
-setInterval(tickDemoMetrics, 10000);
+// Periodic disk persistence for real agent PCs
 setInterval(() => saveJson(PC_FILE, pcs), 60000);
 
 // ─── Exports ──────────────────────────────────────────────────────────────────
@@ -407,6 +314,6 @@ module.exports = {
   acknowledgeAlert, acknowledgeAll,
   // Settings
   getSetting, setSetting, getAllSettings,
-  // Raw access (for server.js demo broadcast)
-  getAllPcsRaw: () => pcs,
+  // Raw access for active agent PCs
+  getAllPcsRaw: () => pcs.filter(p => p && p._real_agent === true),
 };

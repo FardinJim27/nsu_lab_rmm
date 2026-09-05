@@ -58,7 +58,10 @@ const PCGrid = (() => {
            role="button" tabindex="0" aria-label="PC ${pc.hostname} - ${statusLabel(pc.status)}">
         <div class="pc-card-header">
           <div class="pc-hostname" title="${pc.hostname}">${pc.hostname}</div>
-          <div class="status-dot ${pc.status}" title="${statusLabel(pc.status)}"></div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="font-size:10px;font-weight:600;padding:2px 6px;border-radius:4px;background:rgba(56,189,248,0.12);color:var(--accent-cyan);border:1px solid rgba(56,189,248,0.25)" title="Running agent.ps1">🤖 agent.ps1</span>
+            <div class="status-dot ${pc.status}" title="${statusLabel(pc.status)}"></div>
+          </div>
         </div>
         <div class="pc-room">${pc.lab_room || 'Unknown'} · ${pc.series || ''}</div>
         ${pc.status !== 'offline' ? `
@@ -113,12 +116,32 @@ const PCGrid = (() => {
       return;
     }
     if (allPcs.length === 0) {
-      gridEl.innerHTML = `
-        <div style="grid-column:1/-1;text-align:center;padding:80px 20px;color:var(--text-muted)">
-          <div style="font-size:48px;margin-bottom:16px">🖥️</div>
-          <div style="font-size:16px;font-weight:600;margin-bottom:8px">No PCs found</div>
-          <div style="font-size:13px">Try adjusting your filters or search query</div>
-        </div>`;
+      const hasFilters = filters.status || filters.room || filters.series || filters.search;
+      if (hasFilters) {
+        gridEl.innerHTML = `
+          <div style="grid-column:1/-1;text-align:center;padding:60px 20px;color:var(--text-muted)">
+            <div style="font-size:44px;margin-bottom:12px">🔍</div>
+            <div style="font-size:16px;font-weight:600;margin-bottom:8px">No matching agent.ps1 PCs found</div>
+            <div style="font-size:13px">Try clearing or adjusting your search filters</div>
+          </div>`;
+      } else {
+        gridEl.innerHTML = `
+          <div style="grid-column:1/-1;text-align:center;padding:60px 24px;background:var(--bg-secondary);border:1px dashed var(--border-color);border-radius:var(--radius-lg);margin:16px 0">
+            <div style="font-size:48px;margin-bottom:14px">🤖</div>
+            <div style="font-size:18px;font-weight:700;color:var(--text-primary);margin-bottom:8px">Waiting for agent.ps1 Connections</div>
+            <div style="font-size:13px;color:var(--text-secondary);max-width:560px;margin:0 auto 20px;line-height:1.5">
+              This dashboard is configured to <strong>only display PCs where agent.ps1 has been installed</strong>. Run the installer command on any lab PC to register it and begin real-time telemetry tracking.
+            </div>
+            <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+              <a href="/agent.ps1" download class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;padding:8px 16px;border-radius:var(--radius-md);font-size:13px;font-weight:600">
+                📥 Download agent.ps1
+              </a>
+              <button class="btn btn-secondary" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:var(--radius-md);font-size:13px;font-weight:600" onclick="navigator.clipboard.writeText('powershell -ExecutionPolicy Bypass -Command &quot;[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]\'Tls12,Tls13\'; Invoke-WebRequest -Uri \'' + location.origin + '/agent.ps1\' -OutFile \'C:\\RMM\\agent.ps1\' -UseBasicParsing; powershell -ExecutionPolicy Bypass -File \'C:\\RMM\\agent.ps1\' -Install -ServerUrl \'' + location.origin + '\'&quot;').then(() => { if (window.Notifications) Notifications.toast('PowerShell command copied to clipboard!', 'success'); else alert('Command copied to clipboard!'); })">
+                📋 Copy Install Command
+              </button>
+            </div>
+          </div>`;
+      }
       return;
     }
     gridEl.innerHTML = allPcs.map(renderCard).join('');

@@ -111,7 +111,11 @@ const App = (() => {
 
   function updateUptime() {
     const el = $('stat-uptime');
-    if (!el || !summary.total) return;
+    if (!el) return;
+    if (!summary.total || summary.total === 0) {
+      el.textContent = '—';
+      return;
+    }
     const pct = Math.round((summary.online / summary.total) * 100);
     el.textContent = pct + '%';
   }
@@ -219,6 +223,7 @@ const App = (() => {
     // Status badge
     $('modal-badges').innerHTML = `
       <span class="badge ${pc.status}">${pc.status}</span>
+      <span class="badge info" style="font-size:11px;background:rgba(56,189,248,0.15);color:var(--accent-cyan);border:1px solid rgba(56,189,248,0.3)">🤖 agent.ps1</span>
       ${pc.os_version ? `<span class="badge info" style="font-size:11px">${pc.os_version}</span>` : ''}`;
 
     // Metrics
