@@ -347,6 +347,7 @@ const PCGrid = (() => {
     fetchPcs();
   }
 
+  return {
     init,
     refresh: fetchPcs,
     updatePcLive,
