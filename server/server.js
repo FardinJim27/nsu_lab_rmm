@@ -33,12 +33,7 @@ app.use(session({
   cookie: { maxAge: 8 * 60 * 60 * 1000 }, // 8 hours
 }));
 
-// Serve dashboard static files
-app.use('/', express.static(path.join(__dirname, '..', 'dashboard')));
-app.use('/dashboard', express.static(path.join(__dirname, '..', 'dashboard')));
-app.use('/agent', express.static(path.join(__dirname, '..', 'agent')));
-
-// Serve agent script with dynamic server URL configured
+// Serve agent scripts with dynamic server URL configured
 function sendAgentScript(req, res) {
   const agentPath = path.join(__dirname, '..', 'agent', 'agent.ps1');
   fs.readFile(agentPath, 'utf8', (err, script) => {
@@ -56,8 +51,31 @@ function sendAgentScript(req, res) {
   });
 }
 
+function sendUninstallScript(req, res) {
+  const uninstallPath = path.join(__dirname, '..', 'agent', 'uninstall.ps1');
+  fs.readFile(uninstallPath, 'utf8', (err, script) => {
+    if (err) return res.status(500).send('# Error loading uninstall script');
+    const proto = req.headers['x-forwarded-proto'] || (req.connection && req.connection.encrypted ? 'https' : 'http');
+    const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+    const autoServerUrl = req.query.server_url || `${proto}://${host}`;
+    const customized = script.replace(
+      /# SERVER_URL_PLACEHOLDER/,
+      `$SERVER_URL = "${autoServerUrl}"`
+    );
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="uninstall.ps1"');
+    res.send(customized);
+  });
+}
+
 app.get('/agent.ps1', sendAgentScript);
 app.get('/agent/agent.ps1', sendAgentScript);
+app.get('/agent/uninstall.ps1', sendUninstallScript);
+
+// Serve dashboard static files
+app.use('/', express.static(path.join(__dirname, '..', 'dashboard')));
+app.use('/dashboard', express.static(path.join(__dirname, '..', 'dashboard')));
+app.use('/agent', express.static(path.join(__dirname, '..', 'agent')));
 
 // ─── WebSocket ───────────────────────────────────────────────────────────────
 
@@ -178,6 +196,19 @@ app.get('/api/meta/series', (req, res) => {
 // GET /api/summary
 app.get('/api/summary', (req, res) => {
   res.json(db.getStatusSummary());
+});
+
+// POST /api/uninstall — removes the PC from the database when agent is uninstalled
+app.post('/api/uninstall', (req, res) => {
+  const { hostname } = req.body;
+  if (!hostname) return res.status(400).json({ error: 'hostname required' });
+  const pc = db.getPcByHostname(hostname);
+  if (pc) {
+    db.deletePc(pc.id);
+    notifier.broadcast({ type: 'PC_DELETED', pc_id: pc.id });
+    console.log(`[Uninstall] PC removed from database: ${hostname}`);
+  }
+  res.json({ success: true });
 });
 
 // ─── Heartbeat Route (from PC Agents) ────────────────────────────────────────

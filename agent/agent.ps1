@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 # Lab RMM Agent -- PowerShell
 # Install on each lab PC to send heartbeats and event reports to the RMM server
 # ==============================================================================
@@ -152,6 +152,17 @@ if ($Install) {
 
 if ($Uninstall) {
     Write-Host "Stopping and removing Lab RMM Agent..." -ForegroundColor Yellow
+
+    # Notify the server to remove this PC from the dashboard
+    try {
+        Write-Host "Notifying server to remove PC from dashboard..." -ForegroundColor Yellow
+        $payload = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
+        Invoke-RestMethod -Uri "$SERVER_URL/api/uninstall" -Method POST -Body $payload -ContentType "application/json" -UseBasicParsing -TimeoutSec 5 | Out-Null
+        Write-Host "[OK] Server notified successfully." -ForegroundColor Green
+    } catch {
+        Write-Host "[WARN] Could not notify server: $_" -ForegroundColor DarkYellow
+    }
+
     schtasks /end /tn "LabRMMAgent" 2>$null | Out-Null
     schtasks /delete /tn "LabRMMAgent" /f 2>$null | Out-Null
     try {

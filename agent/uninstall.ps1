@@ -1,6 +1,19 @@
 #Requires -RunAsAdministrator
 
+# SERVER_URL_PLACEHOLDER
+if (-not $SERVER_URL) { $SERVER_URL = "http://10.102.11.213:3000" }
+
 Write-Host "Uninstalling Lab RMM Agent..." -ForegroundColor Cyan
+
+# Notify the server to remove this PC from the dashboard
+try {
+    Write-Host "Notifying server to remove PC from dashboard..." -ForegroundColor Yellow
+    $payload = @{ hostname = $env:COMPUTERNAME } | ConvertTo-Json
+    Invoke-RestMethod -Uri "$SERVER_URL/api/uninstall" -Method POST -Body $payload -ContentType "application/json" -UseBasicParsing -TimeoutSec 5 | Out-Null
+    Write-Host "[OK] Server notified successfully." -ForegroundColor Green
+} catch {
+    Write-Host "[WARN] Could not notify server: $_" -ForegroundColor DarkYellow
+}
 
 # Stop and delete the scheduled task
 Write-Host "Stopping and removing scheduled task 'LabRMMAgent'..." -ForegroundColor Yellow
