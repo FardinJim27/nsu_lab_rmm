@@ -2,14 +2,12 @@
 # Lab RMM Agent — PowerShell
 # Install on each lab PC to send heartbeats and event reports to the RMM server
 # ==============================================================================
-# QUICK INSTALL (Run as Administrator in PowerShell):
-#   powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install
+# QUICK INSTALL — always fetches the LATEST agent from the server (run as Admin):
+#   powershell -ExecutionPolicy Bypass -Command "New-Item -ItemType Directory -Force -Path 'C:\RMM'; Invoke-WebRequest -Uri 'http://10.102.11.213:3000/agent.ps1' -OutFile 'C:\RMM\agent.ps1' -UseBasicParsing; Unblock-File 'C:\RMM\agent.ps1'; powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install -ServerUrl 'http://10.102.11.213:3000'"
 #
-# OR ONE-LINER INSTALL:
-#   New-Item -ItemType Directory -Force -Path "C:\RMM";
-#   Invoke-WebRequest -Uri "http://10.102.11.213:3000/agent.ps1" -OutFile "C:\RMM\agent.ps1" -UseBasicParsing;
-#   Unblock-File -Path "C:\RMM\agent.ps1";
+# RE-INSTALL / FORCE UPDATE (on a PC that already has it, run as Admin):
 #   powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install
+#   (The -Install flag always pulls the newest script from the server before registering.)
 # ==============================================================================
 
 param(
@@ -58,14 +56,41 @@ if ($Install) {
     Write-Host "Installing Lab RMM Agent for automatic startup when PC is turned ON..." -ForegroundColor Cyan
     Write-Host "Configured Server URL: $SERVER_URL" -ForegroundColor Yellow
 
-    $AgentDir = "C:\RMM"
+    $AgentDir  = "C:\RMM"
     $AgentPath = "$AgentDir\agent.ps1"
+    $AgentTmp  = "$AgentDir\agent.ps1.new"
 
     if (-not (Test-Path $AgentDir)) {
         New-Item -ItemType Directory -Path $AgentDir -Force | Out-Null
     }
 
-    # Save persistent config
+    # ── FORCE-DOWNLOAD latest agent from server ────────────────────────────────
+    # Always pulls fresh code so every (re-)install uses the newest version.
+    Write-Host "⬇  Downloading latest agent.ps1 from $SERVER_URL ..." -ForegroundColor Cyan
+    $downloaded = $false
+    try {
+        Invoke-WebRequest -Uri "$SERVER_URL/agent.ps1" `
+            -OutFile $AgentTmp -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+        if ((Test-Path $AgentTmp) -and (Get-Item $AgentTmp).Length -gt 100) {
+            Move-Item -Path $AgentTmp -Destination $AgentPath -Force
+            Unblock-File -Path $AgentPath -ErrorAction SilentlyContinue
+            $downloaded = $true
+            Write-Host "✅ Downloaded and replaced agent.ps1 with the latest version from server." -ForegroundColor Green
+        } else {
+            Remove-Item $AgentTmp -Force -ErrorAction SilentlyContinue
+            Write-Host "⚠  Download returned empty file — keeping existing agent.ps1." -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host "⚠  Could not reach server to download latest agent ($($_.Exception.Message))." -ForegroundColor Yellow
+        # If agent doesn't exist locally yet, copy from the script being run
+        if (-not (Test-Path $AgentPath) -and $PSCommandPath -and ($PSCommandPath -ne $AgentPath)) {
+            Copy-Item -Path $PSCommandPath -Destination $AgentPath -Force
+            Unblock-File -Path $AgentPath -ErrorAction SilentlyContinue
+            Write-Host "  Copied current script as fallback." -ForegroundColor Yellow
+        }
+    }
+
+    # ── Save persistent config ─────────────────────────────────────────────────
     try {
         @{
             server_url = $SERVER_URL
@@ -75,27 +100,20 @@ if ($Install) {
         } | ConvertTo-Json | Set-Content -Path "$AgentDir\config.json" -Force -ErrorAction SilentlyContinue
     } catch {}
 
-    # If current script is not in C:\RMM\agent.ps1, copy it
-    if ($PSCommandPath -and ($PSCommandPath -ne $AgentPath)) {
-        Copy-Item -Path $PSCommandPath -Destination $AgentPath -Force
-    }
-
-    Unblock-File -Path $AgentPath -ErrorAction SilentlyContinue
+    # ── Register Scheduled Task ────────────────────────────────────────────────
+    $taskArgs = "-ExecutionPolicy Bypass -WindowStyle Hidden -NonInteractive -NoProfile -File `"$AgentPath`" -ServerUrl `"$SERVER_URL`""
 
     # Remove existing task if present
     schtasks /delete /tn "LabRMMAgent" /f 2>$null | Out-Null
 
-    # Create task triggered on BOTH System Startup (boot) and User Logon
-    $taskArgs = "-ExecutionPolicy Bypass -WindowStyle Hidden -NonInteractive -NoProfile -File `"$AgentPath`" -ServerUrl `"$SERVER_URL`""
-
     try {
         $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $taskArgs
-        
-        # Triggers: Runs immediately at system boot as SYSTEM (even before any user logs in)
+
+        # Triggers: at boot (SYSTEM, before any login) + at every user logon
         $trigStartup = New-ScheduledTaskTrigger -AtStartup
         $trigLogon   = New-ScheduledTaskTrigger -AtLogOn
 
-        # Settings: Indefinite execution, auto-restart on exit, start when available, allow on batteries
+        # Settings: run indefinitely, auto-restart on exit
         $settings = New-ScheduledTaskSettingsSet `
             -AllowStartIfOnBatteries `
             -DontStopIfGoingOnBatteries `
@@ -119,15 +137,14 @@ if ($Install) {
         schtasks /create /tn "LabRMMAgent" /tr "powershell.exe $taskArgs" /sc onstart /ru SYSTEM /rl HIGHEST /f | Out-Null
     }
 
-    # Register Registry Run Key as secondary watchdog fail-safe
+    # ── Secondary registry watchdog ────────────────────────────────────────────
     try {
         $runPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
-        $regCmd = "powershell.exe $taskArgs"
-        Set-ItemProperty -Path $runPath -Name "LabRMMAgent" -Value $regCmd -Force -ErrorAction SilentlyContinue
-        Write-Host "✅ Persistent registry startup watchdog verified." -ForegroundColor Green
+        Set-ItemProperty -Path $runPath -Name "LabRMMAgent" -Value "powershell.exe $taskArgs" -Force -ErrorAction SilentlyContinue
+        Write-Host "✅ Persistent registry startup watchdog set." -ForegroundColor Green
     } catch {}
 
-    # Start task now
+    # Start task immediately
     schtasks /run /tn "LabRMMAgent" 2>$null | Out-Null
     Write-Host "✅ Lab RMM Agent installed and started successfully!" -ForegroundColor Green
     exit 0
@@ -289,11 +306,15 @@ function Wait-ForNetwork {
 
 function Get-SystemMetrics {
     try {
-        # CPU usage (average over 2 samples)
+        # CPU usage (average over 2 samples for accuracy)
         $cpu1 = (Get-WmiObject -Class Win32_Processor -ErrorAction SilentlyContinue | Measure-Object -Property LoadPercentage -Average).Average
         Start-Sleep -Milliseconds 400
         $cpu2 = (Get-WmiObject -Class Win32_Processor -ErrorAction SilentlyContinue | Measure-Object -Property LoadPercentage -Average).Average
         $cpuPct = [math]::Round(($cpu1 + $cpu2) / 2, 1)
+
+        # CPU model name
+        $cpuModel = (Get-WmiObject -Class Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1).Name
+        if ($cpuModel) { $cpuModel = $cpuModel.Trim() -replace '\s+', ' ' } else { $cpuModel = '' }
 
         # RAM
         $os = Get-WmiObject -Class Win32_OperatingSystem -ErrorAction SilentlyContinue
@@ -307,35 +328,57 @@ function Get-SystemMetrics {
         $diskFreeGB  = [math]::Round($disk.FreeSpace / 1GB, 1)
         $diskUsedGB  = [math]::Round($diskTotalGB - $diskFreeGB, 1)
 
-        # Uptime
-        $os2 = Get-WmiObject -Class Win32_OperatingSystem -ErrorAction SilentlyContinue
-        $lastBoot = [Management.ManagementDateTimeConverter]::ToDateTime($os2.LastBootUpTime)
+        # Uptime (seconds since last boot)
+        $lastBoot  = [Management.ManagementDateTimeConverter]::ToDateTime($os.LastBootUpTime)
         $uptimeSec = [math]::Round(((Get-Date) - $lastBoot).TotalSeconds)
 
         # OS Version
-        $osVer = (Get-WmiObject -Class Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
+        $osVer = $os.Caption
+        if (-not $osVer) { $osVer = '' }
 
-        # Auto-detect currently assigned IP and MAC address
-        $ip = Get-ActiveAssignedIP
+        # PC model / manufacturer
+        $cs = Get-WmiObject -Class Win32_ComputerSystem -ErrorAction SilentlyContinue
+        $manufacturer = if ($cs.Manufacturer) { $cs.Manufacturer.Trim() } else { '' }
+        $model        = if ($cs.Model)        { $cs.Model.Trim() }        else { '' }
+
+        # Currently logged-in user (best-effort; empty when running as SYSTEM at boot)
+        $loggedUser = ''
+        try {
+            $loggedUser = (Get-WmiObject -Class Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
+            if (-not $loggedUser) {
+                # Fallback: query via query user (handles RDP sessions too)
+                $quOut = (query user 2>$null) -join ''
+                if ($quOut -match '(\S+)\s+console\s+') { $loggedUser = $matches[1] }
+            }
+            if ($loggedUser) { $loggedUser = $loggedUser.TrimStart('\').Trim() }
+        } catch {}
+
+        # Auto-detect active IP and MAC
+        $ip  = Get-ActiveAssignedIP
         $mac = Get-ActiveMACAddress
 
         return @{
             cpu_percent    = $cpuPct
+            cpu_model      = $cpuModel
             ram_used_mb    = $ramUsedMB
             ram_total_mb   = $ramTotalMB
             disk_used_gb   = $diskUsedGB
             disk_total_gb  = $diskTotalGB
             uptime_seconds = $uptimeSec
             os_version     = $osVer
-            ip_address     = ($ip -or "")
-            mac_address    = ($mac -or "")
+            ip_address     = ($ip  -or '')
+            mac_address    = ($mac -or '')
+            manufacturer   = $manufacturer
+            model          = $model
+            logged_user    = $loggedUser
         }
     } catch {
         Write-Log "Error collecting metrics: $_" "ERROR"
         return @{
-            cpu_percent = 0; ram_used_mb = 0; ram_total_mb = 0
+            cpu_percent = 0; cpu_model = ''; ram_used_mb = 0; ram_total_mb = 0
             disk_used_gb = 0; disk_total_gb = 0; uptime_seconds = 0
-            os_version = ""; ip_address = ""; mac_address = ""
+            os_version = ''; ip_address = ''; mac_address = ''
+            manufacturer = ''; model = ''; logged_user = ''
         }
     }
 }
@@ -343,7 +386,7 @@ function Get-SystemMetrics {
 function Send-Heartbeat {
     param([string]$EventType = "heartbeat")
 
-    $metrics = Get-SystemMetrics
+    $metrics  = Get-SystemMetrics
     $hostname = $env:COMPUTERNAME
 
     $payload = @{
@@ -354,11 +397,15 @@ function Send-Heartbeat {
         mac_address    = $metrics.mac_address
         os_version     = $metrics.os_version
         cpu_percent    = $metrics.cpu_percent
+        cpu_model      = $metrics.cpu_model
         ram_used_mb    = $metrics.ram_used_mb
         ram_total_mb   = $metrics.ram_total_mb
         disk_used_gb   = $metrics.disk_used_gb
         disk_total_gb  = $metrics.disk_total_gb
         uptime_seconds = $metrics.uptime_seconds
+        manufacturer   = $metrics.manufacturer
+        model          = $metrics.model
+        logged_user    = $metrics.logged_user
         event_type     = $EventType
     } | ConvertTo-Json
 
@@ -378,6 +425,56 @@ function Send-Heartbeat {
     } catch {
         Write-Log "Failed to send $($EventType): $_" "WARN"
         return $false
+    }
+}
+
+# ─── Self-Update Check ────────────────────────────────────────────────────────
+# Periodically pulls a fresh copy of agent.ps1 from the server.
+# If the downloaded file differs from the running script, it replaces itself
+# and restarts the scheduled task so the new version takes effect.
+
+$script:LastSelfUpdateCheck = [datetime]::MinValue
+$SELF_UPDATE_INTERVAL_HOURS = 6
+
+function Invoke-SelfUpdate {
+    $now = Get-Date
+    $hoursSince = ($now - $script:LastSelfUpdateCheck).TotalHours
+    if ($hoursSince -lt $SELF_UPDATE_INTERVAL_HOURS) { return }
+    $script:LastSelfUpdateCheck = $now
+
+    $AgentPath = "C:\RMM\agent.ps1"
+    $AgentTmp  = "C:\RMM\agent.ps1.new"
+
+    try {
+        Invoke-WebRequest -Uri "$SERVER_URL/agent.ps1" `
+            -OutFile $AgentTmp -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+
+        if (-not (Test-Path $AgentTmp) -or (Get-Item $AgentTmp).Length -lt 100) {
+            Remove-Item $AgentTmp -Force -ErrorAction SilentlyContinue
+            return
+        }
+
+        # Compare byte-for-byte; only replace if content actually changed
+        $newHash  = (Get-FileHash $AgentTmp  -Algorithm MD5 -ErrorAction SilentlyContinue).Hash
+        $curHash  = (Get-FileHash $AgentPath -Algorithm MD5 -ErrorAction SilentlyContinue).Hash
+
+        if ($newHash -ne $curHash) {
+            Write-Log "🔄 New agent version detected — replacing and restarting..." "SUCCESS"
+            Move-Item -Path $AgentTmp -Destination $AgentPath -Force
+            Unblock-File -Path $AgentPath -ErrorAction SilentlyContinue
+            # Restart the scheduled task to load the new script
+            schtasks /end /tn "LabRMMAgent" 2>$null | Out-Null
+            Start-Sleep -Seconds 2
+            schtasks /run /tn "LabRMMAgent" 2>$null | Out-Null
+            # Exit this (old) instance — the new one will take over
+            exit 0
+        } else {
+            Remove-Item $AgentTmp -Force -ErrorAction SilentlyContinue
+            Write-Log "Self-update check: agent is up to date."
+        }
+    } catch {
+        Remove-Item $AgentTmp -Force -ErrorAction SilentlyContinue
+        Write-Log "Self-update check failed: $_" "WARN"
     }
 }
 
@@ -451,13 +548,16 @@ if ($success) {
     Write-Log "Server not reachable yet, will continue retrying in heartbeat loop" "WARN"
 }
 
-# Continuous heartbeat loop with dynamic assigned IP change tracking
-Write-Log "Starting heartbeat and real-time IP tracking loop..."
+# Continuous heartbeat loop with dynamic IP tracking and periodic self-update
+Write-Log "Starting heartbeat, IP tracking, and self-update loop..."
 while ($true) {
     Start-Sleep -Seconds $HEARTBEAT_INTERVAL
 
     try {
-        # Auto-detect if assigned IP changed (e.g., DHCP lease renewal, switch port change, Wi-Fi/Ethernet swap)
+        # Periodic self-update check (every 6 hours)
+        Invoke-SelfUpdate
+
+        # Auto-detect if assigned IP changed (DHCP renewal, port change, Wi-Fi/Ethernet swap)
         $currentIP = Get-ActiveAssignedIP
         if ($currentIP -and ($script:LastKnownIP -ne $currentIP)) {
             Write-Log "Assigned IP changed! Was: '$script:LastKnownIP' -> Now: '$currentIP'. Updating server immediately..." "SUCCESS"

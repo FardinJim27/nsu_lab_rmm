@@ -36,7 +36,6 @@ app.use(session({
 // Serve dashboard static files
 app.use('/', express.static(path.join(__dirname, '..', 'dashboard')));
 app.use('/dashboard', express.static(path.join(__dirname, '..', 'dashboard')));
-app.use('/pulseway', express.static(path.join(__dirname, '..', 'pulseway')));
 app.use('/agent', express.static(path.join(__dirname, '..', 'agent')));
 
 // Serve agent script with dynamic server URL configured
@@ -187,8 +186,10 @@ app.post('/api/heartbeat', async (req, res) => {
   let {
     hostname, ip_address, mac_address, os_version,
     lab_room, series,
-    cpu_percent, ram_used_mb, ram_total_mb,
+    cpu_percent, cpu_model,
+    ram_used_mb, ram_total_mb,
     disk_used_gb, disk_total_gb, uptime_seconds,
+    manufacturer, model, logged_user,
     event_type, // optional: 'heartbeat' | 'shutdown' | 'restart' | 'online' | 'startup' | 'ip_update'
   } = req.body;
 
@@ -254,17 +255,21 @@ app.post('/api/heartbeat', async (req, res) => {
   // Upsert PC record with updated IP, MAC, metrics, and room
   const pc = db.upsertPc({
     hostname,
-    ip_address: ip_address || (prevPc?.ip_address) || '',
-    mac_address: mac_address || (prevPc?.mac_address) || '',
-    os_version: os_version || (prevPc?.os_version) || '',
-    lab_room: lab_room || (prevPc?.lab_room) || 'Unknown',
-    series: series || (prevPc?.series) || 'Unknown',
-    cpu_percent: parseFloat(cpu_percent) || 0,
-    ram_used_mb: parseInt(ram_used_mb) || 0,
-    ram_total_mb: parseInt(ram_total_mb) || 0,
-    disk_used_gb: parseFloat(disk_used_gb) || 0,
-    disk_total_gb: parseFloat(disk_total_gb) || 0,
-    uptime_seconds: parseInt(uptime_seconds) || 0,
+    ip_address:     ip_address     || (prevPc?.ip_address)     || '',
+    mac_address:    mac_address    || (prevPc?.mac_address)    || '',
+    os_version:     os_version     || (prevPc?.os_version)     || '',
+    lab_room:       lab_room       || (prevPc?.lab_room)       || 'Unknown',
+    series:         series         || (prevPc?.series)         || 'Unknown',
+    cpu_percent:    parseFloat(cpu_percent)    || 0,
+    cpu_model:      cpu_model      || (prevPc?.cpu_model)      || '',
+    ram_used_mb:    parseInt(ram_used_mb)      || 0,
+    ram_total_mb:   parseInt(ram_total_mb)     || 0,
+    disk_used_gb:   parseFloat(disk_used_gb)   || 0,
+    disk_total_gb:  parseFloat(disk_total_gb)  || 0,
+    uptime_seconds: parseInt(uptime_seconds)   || 0,
+    manufacturer:   manufacturer   || (prevPc?.manufacturer)   || '',
+    model:          model          || (prevPc?.model)          || '',
+    logged_user:    logged_user    !== undefined ? logged_user : (prevPc?.logged_user || ''),
   });
 
   // If assigned IP changed, notify dashboard and record event
