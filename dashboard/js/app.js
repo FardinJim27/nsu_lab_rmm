@@ -60,6 +60,10 @@ const App = (() => {
         if (window.PCGrid) PCGrid.updatePcLive(msg.data);
         break;
 
+      case 'PC_DELETED':
+        if (window.PCGrid) PCGrid.removePcLive(msg.pc_id);
+        break;
+
       case 'alert':
         if (window.Notifications) Notifications.fromAlert(msg.data);
         unackCount++;

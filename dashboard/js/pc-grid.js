@@ -308,6 +308,27 @@ const PCGrid = (() => {
     }
   }
 
+  function removePcLive(pcId) {
+    // Remove from our local arrays
+    const idx = allPcs.findIndex(p => p.id === pcId);
+    if (idx !== -1) {
+      const pc = allPcs[idx];
+      allPcs.splice(idx, 1);
+      
+      const hostname = pc.hostname.toLowerCase();
+      if (pcMap[hostname]) delete pcMap[hostname];
+      if (pcMap[pc.hostname]) delete pcMap[pc.hostname];
+      
+      // Remove from the DOM instantly
+      const card = gridEl?.querySelector(`.pc-card[data-id="${pcId}"]`);
+      if (card) {
+        card.style.opacity = '0';
+        card.style.transform = 'scale(0.9)';
+        setTimeout(() => { card.remove(); }, 300);
+      }
+    }
+  }
+
   // ─── Filter / Search ───────────────────────────────────────────
 
   function setFilter(key, value) {
@@ -326,10 +347,10 @@ const PCGrid = (() => {
     fetchPcs();
   }
 
-  return {
     init,
     refresh: fetchPcs,
     updatePcLive,
+    removePcLive,
     setFilter,
     setLimit: (n) => { pagination.limit = n; pagination.page = 1; fetchPcs(); },
   };
