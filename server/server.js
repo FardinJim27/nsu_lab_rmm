@@ -224,6 +224,9 @@ app.post('/api/heartbeat', async (req, res) => {
     event_type, // optional: 'heartbeat' | 'shutdown' | 'restart' | 'online' | 'startup' | 'ip_update'
   } = req.body;
 
+  if (Array.isArray(ip_address)) ip_address = ip_address[0];
+  if (typeof ip_address !== 'string') ip_address = String(ip_address || '');
+
   // Fallback: If agent didn't detect IP or sent loopback, auto-detect incoming connection IP
   if (!ip_address || ip_address === '127.0.0.1' || ip_address === '::1' || ip_address === 'localhost') {
     const rawIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '';
