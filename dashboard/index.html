@@ -1,166 +1,172 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <script src="js/extension-guard.js"></script>
   <script>
     /* Inline fail-safe to suppress external extension errors */
-    window.addEventListener('unhandledrejection',function(e){var s=String(e.reason&&e.reason.message||e.reason||'').toLowerCase();if(s.includes('metamask')||s.includes('ethereum')||s.includes('extension')){e.preventDefault();e.stopImmediatePropagation();}},true);
-    window.addEventListener('error',function(e){var s=String(e.message||'').toLowerCase();if(s.includes('metamask')||s.includes('ethereum')||s.includes('extension')){e.preventDefault();e.stopImmediatePropagation();return true;}},true);
+    window.addEventListener('unhandledrejection', function (e) { var s = String(e.reason && e.reason.message || e.reason || '').toLowerCase(); if (s.includes('metamask') || s.includes('ethereum') || s.includes('extension')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    window.addEventListener('error', function (e) { var s = String(e.message || '').toLowerCase(); if (s.includes('metamask') || s.includes('ethereum') || s.includes('extension')) { e.preventDefault(); e.stopImmediatePropagation(); return true; } }, true);
   </script>
-  <title>Lab RMM Dashboard — PC Monitor</title>
+  <title> NSU Lab RMM Dashboard — PC Monitor</title>
   <meta name="description" content="Real-time Remote Monitoring and Management dashboard for computer lab PCs" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🖥️</text></svg>" />
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🖥️</text></svg>" />
   <link rel="stylesheet" href="css/main.css" />
 </head>
+
 <body>
-<div class="app-shell">
+  <div class="app-shell">
 
-  <!-- ─── Sidebar ─────────────────────────────────────── -->
-  <aside class="sidebar" id="sidebar">
-    <div class="sidebar-logo">
-      <div class="logo-icon">🖥️</div>
-      <div class="logo-text">
-        Lab RMM
-        <span>PC Monitor</span>
-      </div>
-    </div>
-
-    <nav class="sidebar-nav" role="navigation" aria-label="Main navigation">
-      <div class="nav-section-label">Monitor</div>
-
-      <a href="index.html" class="nav-item active" id="nav-dashboard" data-nav="index">
-        <span class="nav-icon">📊</span>
-        Dashboard
-      </a>
-
-      <a href="alerts.html" class="nav-item" data-nav="alerts">
-        <span class="nav-icon">🔔</span>
-        Alerts
-        <span class="nav-badge alert-nav-badge" id="alert-badge" style="display:none">0</span>
-      </a>
-
-      <div class="nav-section-label">Management</div>
-
-      <a href="settings.html" class="nav-item" data-nav="settings">
-        <span class="nav-icon">⚙️</span>
-        Settings
-      </a>
-
-      <a href="/agent.ps1" download="agent.ps1" class="nav-item" id="nav-agent">
-        <span class="nav-icon">📥</span>
-        Download agent.ps1
-      </a>
-
-      <div class="nav-section-label">Reference</div>
-      <a href="https://www.pulseway.com/" class="nav-item" target="_blank" rel="noopener noreferrer">
-        <span class="nav-icon">🔗</span>
-        Pulseway Docs
-      </a>
-    </nav>
-
-    <div class="sidebar-footer">
-      <div class="connection-status connecting" id="connection-status">
-        <div class="dot"></div>
-        <span>Connecting…</span>
-      </div>
-    </div>
-  </aside>
-
-  <!-- ─── Main ─────────────────────────────────────────── -->
-  <main class="main-content">
-
-    <!-- Topbar -->
-    <header class="topbar">
-      <div class="topbar-title">Dashboard</div>
-      <div class="topbar-search">
-        <span class="search-icon">🔍</span>
-        <input type="search" id="search-input" placeholder="Search PC name, IP…" autocomplete="off" />
-      </div>
-      <div class="topbar-actions">
-        <button class="btn btn-secondary btn-sm" onclick="PCGrid.refresh()" title="Refresh">↺ Refresh</button>
-        <a href="login.html" class="btn btn-secondary btn-sm">👤 Admin</a>
-      </div>
-    </header>
-
-    <!-- Page -->
-    <div class="page">
-
-      <!-- Stats -->
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-icon">🖥️</div>
-          <div class="stat-value" id="stat-total">—</div>
-          <div class="stat-label">Total PCs</div>
-        </div>
-        <div class="stat-card green">
-          <div class="stat-icon">✅</div>
-          <div class="stat-value" id="stat-online">—</div>
-          <div class="stat-label">Online</div>
-        </div>
-        <div class="stat-card red">
-          <div class="stat-icon">❌</div>
-          <div class="stat-value" id="stat-offline">—</div>
-          <div class="stat-label">Offline</div>
-        </div>
-        <div class="stat-card yellow">
-          <div class="stat-icon">⚠️</div>
-          <div class="stat-value" id="stat-warning">—</div>
-          <div class="stat-label">Alerts</div>
-        </div>
-        <div class="stat-card blue">
-          <div class="stat-icon">📈</div>
-          <div class="stat-value" id="stat-uptime">—</div>
-          <div class="stat-label">Uptime %</div>
+    <!-- ─── Sidebar ─────────────────────────────────────── -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-logo">
+        <div class="logo-icon">🖥️</div>
+        <div class="logo-text">
+          NSU Lab RMM
+          <span>PC Monitor</span>
         </div>
       </div>
 
-      <!-- Filter Bar -->
-      <div class="filter-bar">
-        <select class="filter-select" id="filter-status" aria-label="Filter by status">
-          <option value="">All Statuses</option>
-          <option value="online">🟢 Online</option>
-          <option value="offline">🔴 Offline</option>
-          <option value="warning">🟡 Warning</option>
-          <option value="restarting">🔵 Restarting</option>
-        </select>
+      <nav class="sidebar-nav" role="navigation" aria-label="Main navigation">
+        <div class="nav-section-label">Monitor</div>
 
-        <select class="filter-select" id="filter-room" aria-label="Filter by lab room">
-          <option value="">All Rooms</option>
-        </select>
+        <a href="index.html" class="nav-item active" id="nav-dashboard" data-nav="index">
+          <span class="nav-icon">📊</span>
+          Dashboard
+        </a>
 
-        <select class="filter-select" id="filter-series" aria-label="Filter by PC series">
-          <option value="">All Series</option>
-        </select>
+        <a href="alerts.html" class="nav-item" data-nav="alerts">
+          <span class="nav-icon">🔔</span>
+          Alerts
+          <span class="nav-badge alert-nav-badge" id="alert-badge" style="display:none">0</span>
+        </a>
 
-        <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
-          <span style="background:rgba(56,189,248,0.12);color:var(--accent-cyan);border:1px solid rgba(56,189,248,0.25);font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;display:inline-flex;align-items:center;gap:5px">🤖 agent.ps1 PCs Only</span>
-          <span style="font-size:12px;color:var(--text-muted)" id="grid-view-label">Grid View</span>
+        <div class="nav-section-label">Management</div>
+
+        <a href="settings.html" class="nav-item" data-nav="settings">
+          <span class="nav-icon">⚙️</span>
+          Settings
+        </a>
+
+        <a href="/agent.ps1" download="agent.ps1" class="nav-item" id="nav-agent">
+          <span class="nav-icon">📥</span>
+          Download agent.ps1
+        </a>
+
+        <div class="nav-section-label">Reference</div>
+        <a href="https://www.pulseway.com/" class="nav-item" target="_blank" rel="noopener noreferrer">
+          <span class="nav-icon">🔗</span>
+          Pulseway Docs
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="connection-status connecting" id="connection-status">
+          <div class="dot"></div>
+          <span>Connecting…</span>
         </div>
       </div>
+    </aside>
 
-      <!-- PC Grid -->
-      <div class="pc-grid" id="pc-grid" role="list" aria-label="PC Status Grid">
-        <!-- Populated by pc-grid.js -->
-      </div>
+    <!-- ─── Main ─────────────────────────────────────────── -->
+    <main class="main-content">
 
-      <!-- Pagination -->
-      <div class="pagination" id="pagination" role="navigation" aria-label="Page navigation">
-        <!-- Populated by pc-grid.js -->
-      </div>
+      <!-- Topbar -->
+      <header class="topbar">
+        <div class="topbar-title">Dashboard</div>
+        <div class="topbar-search">
+          <span class="search-icon">🔍</span>
+          <input type="search" id="search-input" placeholder="Search PC name, IP…" autocomplete="off" />
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary btn-sm" onclick="PCGrid.refresh()" title="Refresh">↺ Refresh</button>
+          <a href="login.html" class="btn btn-secondary btn-sm">👤 Admin</a>
+        </div>
+      </header>
 
-    </div><!-- /page -->
-  </main><!-- /main -->
-</div><!-- /app-shell -->
+      <!-- Page -->
+      <div class="page">
 
-<!-- Toast container rendered by JS -->
+        <!-- Stats -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-icon">🖥️</div>
+            <div class="stat-value" id="stat-total">—</div>
+            <div class="stat-label">Total PCs</div>
+          </div>
+          <div class="stat-card green">
+            <div class="stat-icon">✅</div>
+            <div class="stat-value" id="stat-online">—</div>
+            <div class="stat-label">Online</div>
+          </div>
+          <div class="stat-card red">
+            <div class="stat-icon">❌</div>
+            <div class="stat-value" id="stat-offline">—</div>
+            <div class="stat-label">Offline</div>
+          </div>
+          <div class="stat-card yellow">
+            <div class="stat-icon">⚠️</div>
+            <div class="stat-value" id="stat-warning">—</div>
+            <div class="stat-label">Alerts</div>
+          </div>
+          <div class="stat-card blue">
+            <div class="stat-icon">📈</div>
+            <div class="stat-value" id="stat-uptime">—</div>
+            <div class="stat-label">Uptime %</div>
+          </div>
+        </div>
 
-<!-- Scripts -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
-<script src="js/notifications.js"></script>
-<script src="js/charts.js"></script>
-<script src="js/pc-grid.js"></script>
-<script src="js/app.js"></script>
+        <!-- Filter Bar -->
+        <div class="filter-bar">
+          <select class="filter-select" id="filter-status" aria-label="Filter by status">
+            <option value="">All Statuses</option>
+            <option value="online">🟢 Online</option>
+            <option value="offline">🔴 Offline</option>
+            <option value="warning">🟡 Warning</option>
+            <option value="restarting">🔵 Restarting</option>
+          </select>
+
+          <select class="filter-select" id="filter-room" aria-label="Filter by lab room">
+            <option value="">All Rooms</option>
+          </select>
+
+          <select class="filter-select" id="filter-series" aria-label="Filter by PC series">
+            <option value="">All Series</option>
+          </select>
+
+          <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+            <span
+              style="background:rgba(56,189,248,0.12);color:var(--accent-cyan);border:1px solid rgba(56,189,248,0.25);font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;display:inline-flex;align-items:center;gap:5px">🤖
+              agent.ps1 PCs Only</span>
+            <span style="font-size:12px;color:var(--text-muted)" id="grid-view-label">Grid View</span>
+          </div>
+        </div>
+
+        <!-- PC Grid -->
+        <div class="pc-grid" id="pc-grid" role="list" aria-label="PC Status Grid">
+          <!-- Populated by pc-grid.js -->
+        </div>
+
+        <!-- Pagination -->
+        <div class="pagination" id="pagination" role="navigation" aria-label="Page navigation">
+          <!-- Populated by pc-grid.js -->
+        </div>
+
+      </div><!-- /page -->
+    </main><!-- /main -->
+  </div><!-- /app-shell -->
+
+  <!-- Toast container rendered by JS -->
+
+  <!-- Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+  <script src="js/notifications.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/pc-grid.js"></script>
+  <script src="js/app.js"></script>
 </body>
+
 </html>
