@@ -441,6 +441,9 @@ app.post('/api/settings', requireAuth, (req, res) => {
   ];
   for (const [key, value] of Object.entries(req.body)) {
     if (allowed.includes(key)) {
+      if (key === 'smtp_pass' && value === '••••••••') {
+        continue;
+      }
       db.setSetting(key, value);
     }
   }
