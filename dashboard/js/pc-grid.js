@@ -49,47 +49,14 @@ const PCGrid = (() => {
   // ─── Card Template ─────────────────────────────────────────────
 
   function renderCard(pc) {
-    const cpuPct  = parseFloat(pc.cpu_percent || 0);
-    const ramPct  = pct(pc.ram_used_mb, pc.ram_total_mb);
-    const diskPct = pct(pc.disk_used_gb, pc.disk_total_gb);
-
     return `
       <div class="pc-card ${pc.status}" data-hostname="${pc.hostname}" data-id="${pc.id}"
-           role="button" tabindex="0" aria-label="PC ${pc.hostname} - ${statusLabel(pc.status)}">
-        <div class="pc-card-header">
-          <div class="pc-hostname" title="${pc.hostname}">${pc.hostname}</div>
-          <div style="display:flex;align-items:center;gap:6px">
-            <span style="font-size:10px;font-weight:600;padding:2px 6px;border-radius:4px;background:rgba(56,189,248,0.12);color:var(--accent-cyan);border:1px solid rgba(56,189,248,0.25)" title="Running agent.ps1">🤖 agent.ps1</span>
-            <div class="status-dot ${pc.status}" title="${statusLabel(pc.status)}"></div>
-          </div>
+           role="button" tabindex="0" aria-label="PC ${pc.hostname} - ${statusLabel(pc.status)}" title="${pc.hostname}">
+        <div class="status-dot ${pc.status}" title="${statusLabel(pc.status)}" style="position: absolute; top: 6px; right: 6px; margin: 0;"></div>
+        <div style="font-size: 36px; text-align: center; line-height: 1; margin: 4px 0 8px;">🖥️</div>
+        <div class="pc-ip" style="text-align: center; margin-top: 0; padding: 0; color: var(--text-primary); font-size: 11px;">
+          IP ${pc.ip_address || 'N/A'}
         </div>
-        <div class="pc-room">${pc.lab_room || 'Unknown'} · ${pc.series || ''}</div>
-        ${pc.status !== 'offline' ? `
-        <div class="pc-metrics">
-          <div class="pc-metric">
-            <div class="metric-bar-wrap">
-              <div class="metric-bar cpu ${barClass(cpuPct)}" style="width:${cpuPct}%"></div>
-            </div>
-            <div class="metric-value">${fmt(cpuPct)}%</div>
-            <div class="metric-label">CPU</div>
-          </div>
-          <div class="pc-metric">
-            <div class="metric-bar-wrap">
-              <div class="metric-bar ram ${barClass(ramPct)}" style="width:${ramPct}%"></div>
-            </div>
-            <div class="metric-value">${fmt(ramPct)}%</div>
-            <div class="metric-label">RAM</div>
-          </div>
-          <div class="pc-metric">
-            <div class="metric-bar-wrap">
-              <div class="metric-bar disk ${barClass(diskPct)}" style="width:${diskPct}%"></div>
-            </div>
-            <div class="metric-value">${fmt(diskPct)}%</div>
-            <div class="metric-label">Disk</div>
-          </div>
-        </div>
-        <div class="pc-ip"><span style="font-family:monospace;font-weight:600;color:var(--accent-cyan)">🌐 ${pc.ip_address || 'No IP'}</span> · ↑${uptimeFmt(pc.uptime_seconds)}</div>
-        ` : `<div class="pc-ip" style="color:var(--status-offline);margin-top:8px">${pc.ip_address ? `<span style="color:var(--text-secondary);font-family:monospace;margin-right:6px">🌐 ${pc.ip_address}</span>· ` : ''}⚠ Offline${pc.last_seen ? ' · Last: ' + timeAgo(pc.last_seen) : ''}</div>`}
       </div>`;
   }
 
@@ -110,8 +77,8 @@ const PCGrid = (() => {
   function renderGrid() {
     if (!gridEl) return;
     if (isLoading) {
-      gridEl.innerHTML = Array(12).fill(0).map(() =>
-        `<div class="pc-card skeleton" style="height:130px"></div>`
+      gridEl.innerHTML = Array(50).fill(0).map(() =>
+        `<div class="pc-card skeleton" style="height:80px"></div>`
       ).join('');
       return;
     }

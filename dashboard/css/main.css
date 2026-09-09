@@ -501,15 +501,15 @@ img { max-width: 100%; }
 /* ─── PC Grid ───────────────────────────────────────────────── */
 .pc-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--spacing-md);
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: var(--spacing-sm);
 }
 
 .pc-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-md);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-sm);
   cursor: pointer;
   transition: all var(--transition);
   position: relative;
