@@ -400,13 +400,13 @@ app.post('/api/heartbeat', async (req, res) => {
 // ─── Alert Routes ────────────────────────────────────────────────────────────
 
 app.get('/api/alerts', (req, res) => {
-  const { page = 1, limit = 100 } = req.query;
+  const { page = 1, limit = 100, severity = '', type = '' } = req.query;
   const pageNum = Math.max(1, parseInt(page));
   const limitNum = Math.min(500, parseInt(limit));
   const offset = (pageNum - 1) * limitNum;
 
-  const alerts = db.getAlerts({ limit: limitNum, offset });
-  const total = db.countAlerts();
+  const alerts = db.getAlerts({ limit: limitNum, offset, severity, type });
+  const total = db.countAlerts({ severity, type });
   const unack = db.countUnackAlerts();
 
   res.json({ alerts, total, unack, page: pageNum });

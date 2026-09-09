@@ -273,11 +273,19 @@ function addAlert(pcId, hostname, alertType, severity, message) {
   return a;
 }
 
-function getAlerts({ limit = 100, offset = 0 }) {
-  return alerts.slice(offset, offset + limit);
+function getAlerts({ limit = 100, offset = 0, severity = '', type = '' }) {
+  let f = alerts;
+  if (severity) f = f.filter(a => a.severity === severity);
+  if (type) f = f.filter(a => a.alert_type === type);
+  return f.slice(offset, offset + limit);
 }
 
-function countAlerts()     { return alerts.length; }
+function countAlerts({ severity = '', type = '' } = {}) {
+  let f = alerts;
+  if (severity) f = f.filter(a => a.severity === severity);
+  if (type) f = f.filter(a => a.alert_type === type);
+  return f.length;
+}
 function countUnackAlerts(){ return alerts.filter(a => !a.acknowledged).length; }
 
 function acknowledgeAlert(id) {

@@ -120,7 +120,7 @@
     const listEl = document.getElementById('alert-list');
     listEl.innerHTML = Array(5).fill('<div class="alert-item skeleton" style="height:64px"></div>').join('');
 
-    const params = new URLSearchParams({ page: currentPage, limit: PAGE_SIZE });
+    const params = new URLSearchParams({ page: currentPage, limit: PAGE_SIZE, severity: filterSeverity, type: filterType });
     const res = await fetch(`/api/alerts?${params}`);
     const data = await res.json();
 
@@ -131,12 +131,7 @@
     document.getElementById('alert-count-label').textContent =
       `${totalAlerts} total alerts · ${unack} unacknowledged`;
 
-    // Client-side filter
-    let filtered = allAlerts;
-    if (filterSeverity) filtered = filtered.filter(a => a.severity === filterSeverity);
-    if (filterType)     filtered = filtered.filter(a => a.alert_type === filterType);
-
-    renderAlerts(filtered);
+    renderAlerts(allAlerts);
     renderAlertPagination(totalAlerts);
 
     // Update nav badge
@@ -203,8 +198,20 @@
     loadAlerts();
   });
 
-  document.getElementById('filter-severity').addEventListener('change', e => { filterSeverity = e.target.value; renderAlerts(allAlerts); });
-  document.getElementById('filter-type').addEventListener('change', e => { filterType = e.target.value; renderAlerts(allAlerts); });
+  document.getElementById('filter-severity').addEventListener('change', e => { 
+    filterSeverity = e.target.value; 
+    filterType = '';
+    document.getElementById('filter-type').value = '';
+    currentPage = 1;
+    loadAlerts(); 
+  });
+  document.getElementById('filter-type').addEventListener('change', e => { 
+    filterType = e.target.value; 
+    filterSeverity = '';
+    document.getElementById('filter-severity').value = '';
+    currentPage = 1;
+    loadAlerts(); 
+  });
 
   function escHtml(s) {
     return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
