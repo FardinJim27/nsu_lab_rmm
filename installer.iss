@@ -51,6 +51,18 @@ begin
   Result := ConfigPage.Values[1];
 end;
 
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  // Attempt to stop the service if it exists, unlocking the .exe for replacement
+  if FileExists(ExpandConstant('{app}\nssm.exe')) then
+  begin
+    Exec(ExpandConstant('{app}\nssm.exe'), 'stop LabRMMService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+  Result := '';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   EnvContent: String;
