@@ -22,14 +22,24 @@ Name: "{group}\Open Dashboard"; Filename: "http://localhost:{code:GetPort}"; Ico
 [Code]
 var
   ConfigPage: TInputQueryWizardPage;
+  CreditText: TNewStaticText;
 
 procedure InitializeWizard;
 begin
+  CreditText := TNewStaticText.Create(WizardForm);
+  CreditText.Parent := WizardForm;
+  CreditText.Left := 10;
+  CreditText.Top := WizardForm.ClientHeight - CreditText.Height - 10;
+  CreditText.Caption := 'Developed and Maintained by FJ';
+  CreditText.Font.Size := 8;
+  CreditText.Font.Color := clGrayText;
+  CreditText.Anchors := [akLeft, akBottom];
+
   ConfigPage := CreateInputQueryPage(wpSelectDir,
     'Server Configuration', 'Specify the binding IP and Port.',
     'Please enter the IP address this server should listen on, and the Port.');
   
-  ConfigPage.Add('Host IP Address (e.g., 10.100.16.254 or 0.0.0.0):', False);
+  ConfigPage.Add('Host IP Address (e.g., 10.100.1.24 or 0.0.0.0):', False);
   ConfigPage.Add('Port (e.g., 3000):', False);
   
   ConfigPage.Values[0] := '0.0.0.0';
