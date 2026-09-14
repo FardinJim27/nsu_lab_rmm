@@ -8,7 +8,7 @@
 const fs   = require('fs');
 const path = require('path');
 
-const DATA_DIR  = path.join(__dirname, 'data');
+const DATA_DIR  = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const PC_FILE   = path.join(DATA_DIR, 'pcs.json');
 const EVT_FILE  = path.join(DATA_DIR, 'events.json');
 const ALT_FILE  = path.join(DATA_DIR, 'alerts.json');

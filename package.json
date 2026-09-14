@@ -3,11 +3,19 @@
   "version": "1.0.0",
   "description": "Lab RMM Dashboard Backend Server",
   "main": "server/server.js",
+  "bin": "server/server.js",
   "scripts": {
     "dev": "node server/server.js",
     "build": "echo \"Build complete\"",
     "lint": "node -c server/server.js server/db.js server/notifier.js",
-    "start": "node server/server.js"
+    "start": "node server/server.js",
+    "build:exe": "pkg . --targets node18-win-x64 --output dist/lab-rmm-server.exe"
+  },
+  "pkg": {
+    "assets": [
+      "dashboard/**/*",
+      "agent/**/*"
+    ]
   },
   "dependencies": {
     "cors": "^2.8.5",
