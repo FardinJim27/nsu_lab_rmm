@@ -67,9 +67,9 @@ const PCGrid = (() => {
     const diff = Math.round((Date.now() - new Date(ts).getTime()) / 1000);
     if (isNaN(diff) || diff < 0) return 'just now';
     if (diff < 60) return `${diff}s ago`;
-    if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff/3600)}h ago`;
-    return `${Math.floor(diff/86400)}d ago`;
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return `${Math.floor(diff / 86400)}d ago`;
   }
 
   // ─── Render Grid ───────────────────────────────────────────────
@@ -139,11 +139,11 @@ const PCGrid = (() => {
 
     // Page numbers (show limited range)
     const range = 5;
-    let start_p = Math.max(1, page - Math.floor(range/2));
-    let end_p   = Math.min(pages, start_p + range - 1);
+    let start_p = Math.max(1, page - Math.floor(range / 2));
+    let end_p = Math.min(pages, start_p + range - 1);
     if (end_p - start_p < range - 1) start_p = Math.max(1, end_p - range + 1);
 
-    if (start_p > 1)  html += `<button class="page-btn" data-page="1">1</button>${start_p > 2 ? '<span style="color:var(--text-muted);padding:0 4px">…</span>' : ''}`;
+    if (start_p > 1) html += `<button class="page-btn" data-page="1">1</button>${start_p > 2 ? '<span style="color:var(--text-muted);padding:0 4px">…</span>' : ''}`;
     for (let p = start_p; p <= end_p; p++) {
       html += `<button class="page-btn ${p === page ? 'active' : ''}" data-page="${p}">${p}</button>`;
     }
@@ -175,10 +175,10 @@ const PCGrid = (() => {
     renderGrid();
 
     const params = new URLSearchParams({
-      page:   pagination.page,
-      limit:  pagination.limit,
+      page: pagination.page,
+      limit: pagination.limit,
       status: filters.status,
-      room:   filters.room,
+      room: filters.room,
       series: filters.series,
       search: filters.search,
     });
@@ -219,7 +219,23 @@ const PCGrid = (() => {
 
     const idx = allPcs.findIndex(p => p.hostname && String(p.hostname).trim().toLowerCase() === h);
 
+    const matchesFilters = () => {
+      if (filters.status && updatedPc.status !== filters.status) return false;
+      if (filters.room && updatedPc.lab_room !== filters.room) return false;
+      if (filters.series && updatedPc.series !== filters.series) return false;
+      if (filters.search) {
+        const q = filters.search.toLowerCase();
+        if (!String(updatedPc.hostname || '').toLowerCase().includes(q) &&
+            !String(updatedPc.ip_address || '').toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    };
+
     if (idx === -1) {
+      if (!matchesFilters()) return;
+
       // Brand-new PC just connected (booted) — add it to the grid live
       if (isNew || updatedPc.status !== 'offline') {
         allPcs.unshift(updatedPc);
@@ -245,6 +261,11 @@ const PCGrid = (() => {
       return;
     }
 
+    if (!matchesFilters()) {
+      removePcLive(updatedPc.id);
+      return;
+    }
+
     allPcs[idx] = updatedPc;
 
     // Update just that card's DOM
@@ -262,8 +283,8 @@ const PCGrid = (() => {
 
       // Highlight flash — green for coming online, red for going offline
       const flashColor = updatedPc.status === 'online' ? 'var(--status-online)'
-                       : updatedPc.status === 'offline' ? 'var(--status-offline)'
-                       : 'var(--accent-purple)';
+        : updatedPc.status === 'offline' ? 'var(--status-offline)'
+          : 'var(--accent-purple)';
       newCardEl.style.transition = 'box-shadow 0.3s ease';
       card.replaceWith(newCardEl);
       newCardEl.style.boxShadow = `0 0 0 2px ${flashColor}`;
@@ -281,11 +302,11 @@ const PCGrid = (() => {
     if (idx !== -1) {
       const pc = allPcs[idx];
       allPcs.splice(idx, 1);
-      
+
       const hostname = pc.hostname.toLowerCase();
       if (pcMap[hostname]) delete pcMap[hostname];
       if (pcMap[pc.hostname]) delete pcMap[pc.hostname];
-      
+
       // Remove from the DOM instantly
       const card = gridEl?.querySelector(`.pc-card[data-id="${pcId}"]`);
       if (card) {

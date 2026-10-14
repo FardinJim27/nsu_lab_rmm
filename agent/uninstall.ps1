@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 
 # SERVER_URL_PLACEHOLDER
-if (-not $SERVER_URL) { $SERVER_URL = "http://10.102.11.213:3000" }
+if (-not $SERVER_URL) { $SERVER_URL = "http://10.100.16.254:3000" }
 
 Write-Host "Uninstalling Lab RMM Agent..." -ForegroundColor Cyan
 

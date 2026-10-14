@@ -1,0 +1,1 @@
+powershell -ExecutionPolicy Bypass -Command "New-Item -ItemType Directory -Force -Path 'C:\RMM'; Invoke-WebRequest -Uri 'http://10.100.6.196:3000/agent.ps1' -OutFile 'C:\RMM\agent.ps1' -UseBasicParsing; powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install -ServerUrl 'http://10.100.6.196:3000'"

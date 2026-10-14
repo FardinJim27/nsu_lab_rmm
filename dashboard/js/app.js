@@ -74,6 +74,10 @@ const App = (() => {
         unackCount = msg.data;
         updateAlertBadge(unackCount);
         break;
+
+      case 'room_stats':
+        updateRoomCards(msg.data);
+        break;
     }
   }
 
@@ -128,6 +132,94 @@ const App = (() => {
     document.querySelectorAll('.alert-nav-badge').forEach(b => {
       b.textContent = count > 0 ? (count > 99 ? '99+' : count) : '';
       b.style.display = count > 0 ? 'flex' : 'none';
+    });
+  }
+
+  // ─── Room Cards ───────────────────────────────────────────────
+
+  let _lastRoomStats = [];
+
+  function renderRoomCardHTML(s) {
+    const total  = (s.online || 0) + (s.offline || 0);
+    const onPct  = total ? Math.round((s.online / total) * 100) : 0;
+    const allOnline  = s.offline === 0 && total > 0;
+    const allOffline = s.online  === 0 && total > 0;
+    const statusCls  = allOnline ? 'all-online' : allOffline ? 'all-offline' : 'mixed';
+    return `
+      <div class="room-card ${statusCls}" data-room="${s.room}">
+        <div class="room-card-header">
+          <span class="room-card-name">${s.room}</span>
+          <span class="room-card-total">${total} PCs</span>
+        </div>
+        <div class="room-card-row">
+          <span class="room-card-dot online"></span>
+          <span class="room-card-stat-label">Online</span>
+          <span class="room-card-stat-val online">${s.online}</span>
+        </div>
+        <div class="room-card-row">
+          <span class="room-card-dot offline"></span>
+          <span class="room-card-stat-label">Offline</span>
+          <span class="room-card-stat-val offline">${s.offline}</span>
+        </div>
+        <div class="room-bar-wrap">
+          <div class="room-bar-fill" style="width:${onPct}%"></div>
+        </div>
+        <div class="room-bar-pct">${onPct}% online</div>
+      </div>`;
+  }
+
+  function updateRoomCards(stats) {
+    if (!Array.isArray(stats) || stats.length === 0) return;
+    _lastRoomStats = stats;
+
+    const roomCardsEl = $('room-cards');
+    const roomEl      = $('filter-room');
+    if (!roomCardsEl) return;
+
+    const activeRoom = roomEl ? roomEl.value : '';
+
+    // Sync the dropdown — add missing rooms, keep existing selection
+    if (roomEl) {
+      const existingRooms = new Set(
+        Array.from(roomEl.options).map(o => o.value).filter(Boolean)
+      );
+      stats.forEach(s => {
+        if (!existingRooms.has(s.room)) {
+          const o = document.createElement('option');
+          o.value = s.room;
+          o.textContent = s.room;
+          roomEl.appendChild(o);
+        }
+      });
+      // Remove rooms that no longer exist
+      Array.from(roomEl.options).forEach(o => {
+        if (o.value && !stats.find(s => s.room === o.value)) {
+          o.remove();
+        }
+      });
+    }
+
+    // Rebuild room cards with smooth animation
+    const newHTML = stats.map(renderRoomCardHTML).join('');
+    roomCardsEl.innerHTML = newHTML;
+
+    // Restore active state
+    roomCardsEl.querySelectorAll('.room-card').forEach(card => {
+      if (card.dataset.room === activeRoom) card.classList.add('active');
+      card.addEventListener('click', () => {
+        const roomName = card.dataset.room;
+        const isActive = card.classList.contains('active');
+        // Toggle: clicking active card deselects it
+        roomCardsEl.querySelectorAll('.room-card').forEach(c => c.classList.remove('active'));
+        if (!isActive) {
+          card.classList.add('active');
+          if (roomEl) roomEl.value = roomName;
+          if (window.PCGrid) PCGrid.setFilter('room', roomName);
+        } else {
+          if (roomEl) roomEl.value = '';
+          if (window.PCGrid) PCGrid.setFilter('room', '');
+        }
+      });
     });
   }
 
@@ -250,7 +342,7 @@ const App = (() => {
     $('modal-ip').textContent       = pc.ip_address || 'N/A';
     $('modal-os').textContent       = pc.os_version || 'N/A';
     $('modal-uptime').textContent   = uptimeFmt(pc.uptime_seconds);
-    $('modal-lastseen').textContent = pc.last_seen ? new Date(pc.last_seen + 'Z').toLocaleString() : 'N/A';
+    $('modal-lastseen').textContent = pc.last_seen ? new Date(pc.last_seen).toLocaleString() : 'N/A';
     $('modal-room').textContent     = pc.lab_room || 'N/A';
     $('modal-series').textContent   = pc.series || 'N/A';
 
@@ -272,7 +364,7 @@ const App = (() => {
           <div style="flex:1">
             <div style="font-size:12px;font-weight:600;color:var(--text-primary)">${ev.message || ev.event_type}</div>
           </div>
-          <div style="font-size:10px;color:var(--text-muted);white-space:nowrap">${new Date(ev.created_at + 'Z').toLocaleString()}</div>
+          <div style="font-size:10px;color:var(--text-muted);white-space:nowrap">${new Date(ev.created_at).toLocaleString()}</div>
         </div>`).join('');
     }
   }
@@ -298,7 +390,7 @@ const App = (() => {
         const page = item.dataset.nav;
         window.location.href = page + '.html';
       });
-    });
+    }); // ← was missing: closes the forEach arrow function
 
     // Mark active nav item
     const path = location.pathname.split('/').pop().replace('.html', '') || 'index';
@@ -316,18 +408,21 @@ const App = (() => {
     const searchEl  = $('search-input');
 
     if (statusEl)  statusEl.addEventListener('change',  e => PCGrid.setFilter('status', e.target.value));
-    if (roomEl)    roomEl.addEventListener('change',    e => PCGrid.setFilter('room', e.target.value));
+    if (roomEl)    roomEl.addEventListener('change',    e => {
+      PCGrid.setFilter('room', e.target.value);
+      const roomCardsEl = $('room-cards');
+      if (roomCardsEl) {
+        roomCardsEl.querySelectorAll('.room-card').forEach(c => {
+          c.classList.toggle('active', c.dataset.room === e.target.value);
+        });
+      }
+    });
     if (seriesEl)  seriesEl.addEventListener('change',  e => PCGrid.setFilter('series', e.target.value));
     if (searchEl)  searchEl.addEventListener('input',   e => PCGrid.setFilter('search', e.target.value));
 
-    // Load filter options
-    fetch('/api/meta/rooms').then(r => r.json()).then(rooms => {
-      if (!roomEl) return;
-      rooms.forEach(r => { const o = document.createElement('option'); o.value = r; o.textContent = r; roomEl.appendChild(o); });
-    });
-    fetch('/api/meta/series').then(r => r.json()).then(series => {
-      if (!seriesEl) return;
-      series.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; seriesEl.appendChild(o); });
+    // Load filter options and room cards
+    fetch('/api/stats/rooms').then(r => r.json()).then(stats => {
+      updateRoomCards(stats);
     });
   }
 
@@ -367,7 +462,7 @@ const App = (() => {
     }
   }
 
-  return { init, updateSummary, openPcDetail };
+  return { init, updateSummary, updateRoomCards, openPcDetail };
 })();
 
 window.App = App;

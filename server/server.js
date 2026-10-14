@@ -9,6 +9,13 @@ const WebSocket = require('ws');
 
 const path = require('path');
 const fs = require('fs');
+
+// Detect if running inside a pkg executable snapshot
+const isPkg = typeof process.pkg !== 'undefined';
+const basePath = isPkg ? process.cwd() : path.join(__dirname, '..');
+
+// Load .env from the execution directory (for packaged app) or source directories
+require('dotenv').config({ path: path.join(basePath, '.env') });
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
@@ -39,7 +46,7 @@ function sendAgentScript(req, res) {
   fs.readFile(agentPath, 'utf8', (err, script) => {
     if (err) return res.status(500).send('# Error loading agent script');
     const proto = req.headers['x-forwarded-proto'] || (req.connection && req.connection.encrypted ? 'https' : 'http');
-    const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+    const host = req.headers['x-forwarded-host'] || req.headers.host || `10.100.16.254:${PORT}`;
     const autoServerUrl = req.query.server_url || `${proto}://${host}`;
     const customized = script.replace(
       /\$SERVER_URL\s*=\s*["'][^"']+["']/,
@@ -56,7 +63,7 @@ function sendUninstallScript(req, res) {
   fs.readFile(uninstallPath, 'utf8', (err, script) => {
     if (err) return res.status(500).send('# Error loading uninstall script');
     const proto = req.headers['x-forwarded-proto'] || (req.connection && req.connection.encrypted ? 'https' : 'http');
-    const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+    const host = req.headers['x-forwarded-host'] || req.headers.host || `10.100.16.254:${PORT}`;
     const autoServerUrl = req.query.server_url || `${proto}://${host}`;
     const customized = script.replace(
       /# SERVER_URL_PLACEHOLDER/,
@@ -85,8 +92,9 @@ wss.on('connection', (ws) => {
   wsClients.add(ws);
   console.log(`🔌 Dashboard client connected (${wsClients.size} total)`);
 
-  // Send initial summary
+  // Send initial summary and room stats
   ws.send(JSON.stringify({ type: 'summary', data: db.getStatusSummary() }));
+  ws.send(JSON.stringify({ type: 'room_stats', data: db.getRoomStats() }));
 
   ws.on('close', () => {
     wsClients.delete(ws);
@@ -145,7 +153,9 @@ app.get('/api/me', (req, res) => {
 
 // GET /api/pcs — paginated list with filtering
 app.get('/api/pcs', (req, res) => {
-  const { status = '', room = '', series = '', search = '', page = 1, limit = 50 } = req.query;
+  let { status = '', room = '', series = '', search = '', page = 1, limit = 50 } = req.query;
+  if (series === 'pseudo_online') { status = 'online'; series = ''; }
+  if (series === 'pseudo_offline') { status = 'offline'; series = ''; }
   const pageNum = Math.max(1, parseInt(page));
   const limitNum = Math.min(200, Math.max(1, parseInt(limit)));
   const offset = (pageNum - 1) * limitNum;
@@ -183,9 +193,14 @@ app.delete('/api/pcs/:id', requireAuth, (req, res) => {
   res.json({ success: true });
 });
 
-// GET /api/pcs/meta/rooms
+// GET /api/meta/rooms
 app.get('/api/meta/rooms', (req, res) => {
   res.json(db.getDistinctRooms());
+});
+
+// GET /api/stats/rooms
+app.get('/api/stats/rooms', (req, res) => {
+  res.json(db.getRoomStats());
 });
 
 // GET /api/meta/series
@@ -196,6 +211,64 @@ app.get('/api/meta/series', (req, res) => {
 // GET /api/summary
 app.get('/api/summary', (req, res) => {
   res.json(db.getStatusSummary());
+});
+
+// POST /api/admin/remap-rooms — re-applies the IP→room map to ALL existing PCs.
+// Run once after updating the IP map to retroactively fix room/series assignments.
+app.post('/api/admin/remap-rooms', requireAuth, (req, res) => {
+  const ipRoomMap = [
+    // 10.100.5.x → 5 Series (LIB604–LIB608)
+    { oct3: 5, min: 11, max: 55, room: 'LIB604', series: '5 Series' },
+    { oct3: 5, min: 56, max: 100, room: 'LIB605', series: '5 Series' },
+    { oct3: 5, min: 101, max: 145, room: 'LIB606', series: '5 Series' },
+    { oct3: 5, min: 146, max: 191, room: 'LIB607', series: '5 Series' },
+    { oct3: 5, min: 192, max: 236, room: 'LIB608', series: '5 Series' },
+    // 10.100.6.x → 6 Series (GCC & LIB601)
+    { oct3: 6, min: 108, max: 123, room: 'GCC-A', series: '6 Series' },
+    { oct3: 6, min: 124, max: 139, room: 'GCC-B', series: '6 Series' },
+    { oct3: 6, min: 140, max: 155, room: 'GCC-C', series: '6 Series' },
+    { oct3: 6, min: 156, max: 171, room: 'GCC-D', series: '6 Series' },
+    { oct3: 6, min: 172, max: 187, room: 'GCC-E', series: '6 Series' },
+    { oct3: 6, min: 211, max: 255, room: 'LIB601', series: '6 Series' },
+    // 10.100.15.x → 15 Series (NTR rooms)
+    { oct3: 15, min: 11, max: 55, room: 'NTR301', series: '15 Series' },
+    { oct3: 15, min: 58, max: 102, room: 'NTR302', series: '15 Series' },
+    { oct3: 15, min: 105, max: 145, room: 'NTR201', series: '15 Series' },
+    { oct3: 15, min: 152, max: 192, room: 'NTR202', series: '15 Series' },
+    // 10.100.16.x → 16 Series (LIB602/603/609/610/611)
+    { oct3: 16, min: 11, max: 55, room: 'LIB609', series: '16 Series' },
+    { oct3: 16, min: 56, max: 100, room: 'LIB610', series: '16 Series' },
+    { oct3: 16, min: 101, max: 142, room: 'LIB602', series: '16 Series' },
+    { oct3: 16, min: 146, max: 191, room: 'LIB611', series: '16 Series' },
+    { oct3: 16, min: 192, max: 233, room: 'LIB603', series: '16 Series' },
+  ];
+
+  const allPcs = db.getAllPcsRaw();
+  let updated = 0;
+
+  for (const pc of allPcs) {
+    const ip = pc.ip_address || '';
+    const parts = ip.split('.');
+    if (parts.length !== 4) continue;
+    const oct3 = parseInt(parts[2]);
+    const oct4 = parseInt(parts[3]);
+    const match = ipRoomMap.find(r => r.oct3 === oct3 && oct4 >= r.min && oct4 <= r.max);
+    const newRoom = match ? match.room : 'OTHERS';
+    const newSeries = match ? match.series : 'Other Series';
+
+    if (pc.lab_room !== newRoom || pc.series !== newSeries) {
+      db.updatePcMeta(pc.id, newRoom, newSeries, pc.notes || '');
+      const refreshed = db.getPcById(pc.id);
+      if (refreshed) broadcast({ type: 'pc_update', data: refreshed });
+      updated++;
+      console.log(`[Remap] ${pc.hostname} (${ip}): ${pc.lab_room} → ${newRoom} | ${pc.series} → ${newSeries}`);
+    }
+  }
+
+  broadcast({ type: 'summary', data: db.getStatusSummary() });
+  broadcast({ type: 'room_stats', data: db.getRoomStats() });
+  console.log(`[Remap] Complete — ${updated} of ${allPcs.length} PCs updated.`);
+  res.json({ success: true, updated, total: allPcs.length });
 });
 
 // POST /api/uninstall — removes the PC from the database when agent is uninstalled
@@ -239,7 +312,7 @@ app.post('/api/heartbeat', async (req, res) => {
   }
 
   // ─── Automated IP-based Lab Room Assignment ───────────────────────────────
-  // Maps 10.102.X.Y → specific room based on 3rd and 4th octets
+  // Maps 10.100.X.Y → specific room based on 3rd and 4th octets
   if (!lab_room || lab_room === 'Auto' || lab_room === 'Unknown') {
     if (ip_address) {
       const ipParts = ip_address.split('.');
@@ -248,40 +321,47 @@ app.post('/api/heartbeat', async (req, res) => {
         const oct4 = parseInt(ipParts[3]);
 
         const ipRoomMap = [
-          // 5-series → LIB604-608
-          { oct3: 5,  min: 11,  max: 55,  room: 'LIB604', series: '5 Series' },
-          { oct3: 5,  min: 56,  max: 100, room: 'LIB605', series: '5 Series' },
-          { oct3: 5,  min: 101, max: 145, room: 'LIB606', series: '5 Series' },
-          { oct3: 5,  min: 146, max: 191, room: 'LIB607', series: '5 Series' },
-          { oct3: 5,  min: 192, max: 236, room: 'LIB608', series: '5 Series' },
-          // 6-series → LIB601
-          { oct3: 6,  min: 211, max: 255, room: 'LIB601', series: '6 Series' },
-          // 15-series → NTR rooms
-          { oct3: 15, min: 11,  max: 55,  room: 'NTR301', series: '15 Series' },
-          { oct3: 15, min: 58,  max: 102, room: 'NTR302', series: '15 Series' },
+          // 10.100.5.x → 5 Series (LIB604–LIB608)
+          { oct3: 5, min: 11, max: 55, room: 'LIB604', series: '5 Series' },
+          { oct3: 5, min: 56, max: 100, room: 'LIB605', series: '5 Series' },
+          { oct3: 5, min: 101, max: 145, room: 'LIB606', series: '5 Series' },
+          { oct3: 5, min: 146, max: 191, room: 'LIB607', series: '5 Series' },
+          { oct3: 5, min: 192, max: 236, room: 'LIB608', series: '5 Series' },
+          // 10.100.6.x → 6 Series (GCC & LIB601)
+          { oct3: 6, min: 108, max: 123, room: 'GCC-A', series: '6 Series' },
+          { oct3: 6, min: 124, max: 139, room: 'GCC-B', series: '6 Series' },
+          { oct3: 6, min: 140, max: 155, room: 'GCC-C', series: '6 Series' },
+          { oct3: 6, min: 156, max: 171, room: 'GCC-D', series: '6 Series' },
+          { oct3: 6, min: 172, max: 187, room: 'GCC-E', series: '6 Series' },
+          { oct3: 6, min: 211, max: 255, room: 'LIB601', series: '6 Series' },
+          // 10.100.15.x → 15 Series (NTR rooms)
+          { oct3: 15, min: 11, max: 55, room: 'NTR301', series: '15 Series' },
+          { oct3: 15, min: 58, max: 102, room: 'NTR302', series: '15 Series' },
           { oct3: 15, min: 105, max: 145, room: 'NTR201', series: '15 Series' },
           { oct3: 15, min: 152, max: 192, room: 'NTR202', series: '15 Series' },
-          // 16-series → LIB609-611
-          { oct3: 16, min: 11,  max: 55,  room: 'LIB609', series: '16 Series' },
-          { oct3: 16, min: 56,  max: 100, room: 'LIB610', series: '16 Series' },
+          // 10.100.16.x → 16 Series (LIB602/603/609/610/611)
+          { oct3: 16, min: 11, max: 55, room: 'LIB609', series: '16 Series' },
+          { oct3: 16, min: 56, max: 100, room: 'LIB610', series: '16 Series' },
+          { oct3: 16, min: 101, max: 142, room: 'LIB602', series: '16 Series' },
           { oct3: 16, min: 146, max: 191, room: 'LIB611', series: '16 Series' },
+          { oct3: 16, min: 192, max: 233, room: 'LIB603', series: '16 Series' },
         ];
 
         const match = ipRoomMap.find(r => r.oct3 === oct3 && oct4 >= r.min && oct4 <= r.max);
         if (match) {
           lab_room = match.room;
-          series   = match.series;
+          series = match.series;
         } else {
           lab_room = 'OTHERS';
-          series   = 'Other Series';
+          series = 'Other Series';
         }
       } else {
         lab_room = 'OTHERS';
-        series   = 'Other Series';
+        series = 'Other Series';
       }
     } else {
       lab_room = 'OTHERS';
-      series   = 'Other Series';
+      series = 'Other Series';
     }
   }
 
@@ -297,21 +377,21 @@ app.post('/api/heartbeat', async (req, res) => {
   // Upsert PC record with updated IP, MAC, metrics, and room
   const pc = db.upsertPc({
     hostname,
-    ip_address:     ip_address     || (prevPc?.ip_address)     || '',
-    mac_address:    mac_address    || (prevPc?.mac_address)    || '',
-    os_version:     os_version     || (prevPc?.os_version)     || '',
-    lab_room:       lab_room       || (prevPc?.lab_room)       || 'Unknown',
-    series:         series         || (prevPc?.series)         || 'Unknown',
-    cpu_percent:    parseFloat(cpu_percent)    || 0,
-    cpu_model:      cpu_model      || (prevPc?.cpu_model)      || '',
-    ram_used_mb:    parseInt(ram_used_mb)      || 0,
-    ram_total_mb:   parseInt(ram_total_mb)     || 0,
-    disk_used_gb:   parseFloat(disk_used_gb)   || 0,
-    disk_total_gb:  parseFloat(disk_total_gb)  || 0,
-    uptime_seconds: parseInt(uptime_seconds)   || 0,
-    manufacturer:   manufacturer   || (prevPc?.manufacturer)   || '',
-    model:          model          || (prevPc?.model)          || '',
-    logged_user:    logged_user    !== undefined ? logged_user : (prevPc?.logged_user || ''),
+    ip_address: ip_address || (prevPc?.ip_address) || '',
+    mac_address: mac_address || (prevPc?.mac_address) || '',
+    os_version: os_version || (prevPc?.os_version) || '',
+    lab_room: lab_room || (prevPc?.lab_room) || 'Unknown',
+    series: series || (prevPc?.series) || 'Unknown',
+    cpu_percent: parseFloat(cpu_percent) || 0,
+    cpu_model: cpu_model || (prevPc?.cpu_model) || '',
+    ram_used_mb: parseInt(ram_used_mb) || 0,
+    ram_total_mb: parseInt(ram_total_mb) || 0,
+    disk_used_gb: parseFloat(disk_used_gb) || 0,
+    disk_total_gb: parseFloat(disk_total_gb) || 0,
+    uptime_seconds: parseInt(uptime_seconds) || 0,
+    manufacturer: manufacturer || (prevPc?.manufacturer) || '',
+    model: model || (prevPc?.model) || '',
+    logged_user: logged_user !== undefined ? logged_user : (prevPc?.logged_user || ''),
   });
 
   // If assigned IP changed, notify dashboard and record event
@@ -388,10 +468,11 @@ app.post('/api/heartbeat', async (req, res) => {
     }
   }
 
-  // Broadcast updated PC and summary to all dashboard clients
+  // Broadcast updated PC, summary, and room stats to all dashboard clients
   const updatedPc = db.getPcByHostname(hostname);
   broadcast({ type: 'pc_update', data: updatedPc });
   broadcast({ type: 'summary', data: db.getStatusSummary() });
+  broadcast({ type: 'room_stats', data: db.getRoomStats() });
   broadcast({ type: 'unack_count', data: db.countUnackAlerts() });
 
   res.json({ success: true, pc_id: pc.id });
@@ -400,27 +481,27 @@ app.post('/api/heartbeat', async (req, res) => {
 // ─── Alert Routes ────────────────────────────────────────────────────────────
 
 app.get('/api/alerts', (req, res) => {
-  const { page = 1, limit = 100, severity = '', type = '' } = req.query;
+  const { page = 1, limit = 100 } = req.query;
   const pageNum = Math.max(1, parseInt(page));
   const limitNum = Math.min(500, parseInt(limit));
   const offset = (pageNum - 1) * limitNum;
 
-  const alerts = db.getAlerts({ limit: limitNum, offset, severity, type });
-  const total = db.countAlerts({ severity, type });
+  const alerts = db.getAlerts({ limit: limitNum, offset });
+  const total = db.countAlerts();
   const unack = db.countUnackAlerts();
 
   res.json({ alerts, total, unack, page: pageNum });
 });
 
-app.post('/api/alerts/:id/acknowledge', requireAuth, (req, res) => {
-  db.acknowledgeAlert(parseInt(req.params.id));
-  broadcast({ type: 'unack_count', data: db.countUnackAlerts() });
-  res.json({ success: true });
-});
-
 app.post('/api/alerts/acknowledge-all', requireAuth, (req, res) => {
   db.acknowledgeAll();
   broadcast({ type: 'unack_count', data: 0 });
+  res.json({ success: true });
+});
+
+app.post('/api/alerts/:id/acknowledge', requireAuth, (req, res) => {
+  db.acknowledgeAlert(parseInt(req.params.id));
+  broadcast({ type: 'unack_count', data: db.countUnackAlerts() });
   res.json({ success: true });
 });
 
@@ -456,7 +537,7 @@ app.post('/api/settings', requireAuth, (req, res) => {
 function runOfflineCheck() {
   const settings = db.getAllSettings();
   const threshold = parseInt(settings.offline_threshold || 90);
-  
+
   // Get all PCs that haven't checked in recently, BUT only check real agents
   const now = Date.now();
   const rawPcs = db.getAllPcsRaw();
@@ -467,7 +548,7 @@ function runOfflineCheck() {
     if (pc._real_agent && pc.status !== 'offline') {
       const lastSeenTime = new Date(pc.last_seen).getTime();
       const secondsSince = (now - lastSeenTime) / 1000;
-      
+
       if (secondsSince > threshold) {
         pc.status = 'offline';
         markedOffline.push(pc);
@@ -487,6 +568,7 @@ function runOfflineCheck() {
     broadcast({ type: 'pc_update', data: fullPc });
     broadcast({ type: 'alert', data: alert });
     broadcast({ type: 'summary', data: db.getStatusSummary() });
+    broadcast({ type: 'room_stats', data: db.getRoomStats() });
     broadcast({ type: 'unack_count', data: db.countUnackAlerts() });
 
     notifier.notifyOffline(fullPc).catch(console.error);

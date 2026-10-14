@@ -8,7 +8,10 @@
 const fs   = require('fs');
 const path = require('path');
 
-const DATA_DIR  = process.env.DATA_DIR || path.join(process.cwd(), 'data');
+// Detect if running inside a pkg executable snapshot
+const isPkg = typeof process.pkg !== 'undefined';
+const basePath = isPkg ? process.cwd() : __dirname;
+const DATA_DIR = path.join(basePath, 'data');
 const PC_FILE   = path.join(DATA_DIR, 'pcs.json');
 const EVT_FILE  = path.join(DATA_DIR, 'events.json');
 const ALT_FILE  = path.join(DATA_DIR, 'alerts.json');
@@ -172,7 +175,15 @@ function getPcsPaginated({ status='', room='', series='', search='', limit=50, o
   let result = pcs.filter(p => p && p._real_agent === true);
   if (status) result = result.filter(p => p.status === status);
   if (room)   result = result.filter(p => p.lab_room === room);
-  if (series) result = result.filter(p => p.series === series);
+  if (series) {
+    if (series === 'pseudo_online') {
+      result = result.filter(p => p.status === 'online');
+    } else if (series === 'pseudo_offline') {
+      result = result.filter(p => p.status === 'offline');
+    } else {
+      result = result.filter(p => p.series === series);
+    }
+  }
   if (search) {
     const q = search.toLowerCase();
     result = result.filter(p =>
@@ -193,7 +204,15 @@ function countPcs({ status='', room='', series='', search='' }) {
   let result = pcs.filter(p => p && p._real_agent === true);
   if (status) result = result.filter(p => p.status === status);
   if (room)   result = result.filter(p => p.lab_room === room);
-  if (series) result = result.filter(p => p.series === series);
+  if (series) {
+    if (series === 'pseudo_online') {
+      result = result.filter(p => p.status === 'online');
+    } else if (series === 'pseudo_offline') {
+      result = result.filter(p => p.status === 'offline');
+    } else {
+      result = result.filter(p => p.series === series);
+    }
+  }
   if (search) {
     const q = search.toLowerCase();
     result = result.filter(p =>
@@ -228,6 +247,23 @@ function markOffline(thresholdSeconds) {
 
 function getDistinctRooms()  { return [...new Set(pcs.filter(p => p && p._real_agent).map(p => p.lab_room).filter(Boolean))].sort(); }
 function getDistinctSeries() { return [...new Set(pcs.filter(p => p && p._real_agent).map(p => p.series).filter(Boolean))].sort(); }
+
+function getRoomStats() {
+  const stats = {};
+  for (const pc of pcs) {
+    if (pc && pc._real_agent && pc.lab_room) {
+      if (!stats[pc.lab_room]) {
+        stats[pc.lab_room] = { room: pc.lab_room, online: 0, offline: 0 };
+      }
+      if (pc.status === 'offline') {
+        stats[pc.lab_room].offline++;
+      } else {
+        stats[pc.lab_room].online++;
+      }
+    }
+  }
+  return Object.values(stats).sort((a, b) => a.room.localeCompare(b.room));
+}
 
 // ─── Events ──────────────────────────────────────────────────────────────────
 
@@ -273,19 +309,11 @@ function addAlert(pcId, hostname, alertType, severity, message) {
   return a;
 }
 
-function getAlerts({ limit = 100, offset = 0, severity = '', type = '' }) {
-  let f = alerts;
-  if (severity) f = f.filter(a => a.severity === severity);
-  if (type) f = f.filter(a => a.alert_type === type);
-  return f.slice(offset, offset + limit);
+function getAlerts({ limit = 100, offset = 0 }) {
+  return alerts.slice(offset, offset + limit);
 }
 
-function countAlerts({ severity = '', type = '' } = {}) {
-  let f = alerts;
-  if (severity) f = f.filter(a => a.severity === severity);
-  if (type) f = f.filter(a => a.alert_type === type);
-  return f.length;
-}
+function countAlerts()     { return alerts.length; }
 function countUnackAlerts(){ return alerts.filter(a => !a.acknowledged).length; }
 
 function acknowledgeAlert(id) {
@@ -314,7 +342,7 @@ module.exports = {
   upsertPc, getPcByHostname, getPcById,
   getPcsPaginated, countPcs, getStatusSummary,
   markOffline, updateStatus, updatePcMeta, deletePc,
-  getDistinctRooms, getDistinctSeries,
+  getDistinctRooms, getDistinctSeries, getRoomStats,
   // Events
   addEvent, getEvents,
   // Alerts

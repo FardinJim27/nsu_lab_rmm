@@ -1,9 +1,10 @@
 [Setup]
 AppName=Lab RMM Server
-AppVersion=1.0
+AppVersion=1.3
 DefaultDirName={pf}\Lab RMM Server
 DefaultGroupName=Lab RMM Server
 UninstallDisplayIcon={app}\lab-rmm-server.exe
+SetupIconFile=FJ_LOGO.ico
 Compression=lzma2
 SolidCompression=yes
 OutputDir=dist
@@ -17,7 +18,7 @@ Source: "nssm.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\Start Lab RMM Server"; Filename: "{app}\nssm.exe"; Parameters: "start LabRMMService"; IconFilename: "cmd.exe"
 Name: "{group}\Stop Lab RMM Server"; Filename: "{app}\nssm.exe"; Parameters: "stop LabRMMService"; IconFilename: "cmd.exe"
-Name: "{group}\Open Dashboard"; Filename: "http://localhost:{code:GetPort}"; IconFilename: "iexplore.exe"
+Name: "{group}\Open Dashboard"; Filename: "http://localhost:{code:GetPort}"
 
 [Code]
 var

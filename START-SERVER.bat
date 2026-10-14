@@ -6,7 +6,7 @@ echo  ============================================
 echo   Lab RMM Dashboard — PC Monitor
 echo  ============================================
 echo.
-echo  Dashboard: http://localhost:3000
+echo  Dashboard: http://10.100.16.254:3000
 echo  Press Ctrl+C to stop the server
 echo.
 cd /d "%~dp0server"

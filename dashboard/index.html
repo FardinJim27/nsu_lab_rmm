@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <script src="js/extension-guard.js"></script>
+  <script src="js/extension-guard.js?v=2"></script>
   <script>
     /* Inline fail-safe to suppress external extension errors */
     window.addEventListener('unhandledrejection', function (e) { var s = String(e.reason && e.reason.message || e.reason || '').toLowerCase(); if (s.includes('metamask') || s.includes('ethereum') || s.includes('extension')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
@@ -134,7 +134,9 @@
           </select>
 
           <select class="filter-select" id="filter-series" aria-label="Filter by PC series">
-            <option value="">All Series</option>
+            <option value="">All PC</option>
+            <option value="pseudo_online">Online PC's</option>
+            <option value="pseudo_offline">Offline PC's</option>
           </select>
 
           <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
@@ -143,6 +145,10 @@
               agent.ps1 PCs Only</span>
             <span style="font-size:12px;color:var(--text-muted)" id="grid-view-label">Grid View</span>
           </div>
+        </div>
+
+        <!-- Room Cards -->
+        <div class="room-cards-container" id="room-cards" style="display: flex; gap: 12px; margin-bottom: 20px; overflow-x: auto; padding-bottom: 8px;">
         </div>
 
         <!-- PC Grid -->
@@ -163,10 +169,10 @@
 
   <!-- Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
-  <script src="js/notifications.js"></script>
-  <script src="js/charts.js"></script>
-  <script src="js/pc-grid.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/notifications.js?v=2"></script>
+  <script src="js/charts.js?v=2"></script>
+  <script src="js/pc-grid.js?v=2"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 
 </html>

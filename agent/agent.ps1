@@ -3,7 +3,7 @@
 # Install on each lab PC to send heartbeats and event reports to the RMM server
 # ==============================================================================
 # QUICK INSTALL -- always fetches the LATEST agent from the server (run as Admin):
-#   powershell -ExecutionPolicy Bypass -Command "New-Item -ItemType Directory -Force -Path 'C:\RMM'; Invoke-WebRequest -Uri 'http://10.102.11.213:3000/agent.ps1' -OutFile 'C:\RMM\agent.ps1' -UseBasicParsing; Unblock-File 'C:\RMM\agent.ps1'; powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install -ServerUrl 'http://10.102.11.213:3000'"
+#   powershell -ExecutionPolicy Bypass -Command "New-Item -ItemType Directory -Force -Path 'C:\RMM'; Invoke-WebRequest -Uri 'http://10.100.16.254:3000/agent.ps1' -OutFile 'C:\RMM\agent.ps1' -UseBasicParsing; Unblock-File 'C:\RMM\agent.ps1'; powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install -ServerUrl 'http://10.100.16.254:3000'"
 #
 # RE-INSTALL / FORCE UPDATE (on a PC that already has it, run as Admin):
 #   powershell -ExecutionPolicy Bypass -File C:\RMM\agent.ps1 -Install
@@ -24,7 +24,7 @@ try {
 }
 
 # --- CONFIGURATION ------------------------------------------------------------
-$SERVER_URL         = "http://10.102.11.213:3000"   # Default fallback URL
+$SERVER_URL         = "http://10.100.16.254:3000"   # Default fallback URL
 $LAB_ROOM           = "Auto"                       # (Automatically set by server based on IP)
 $SERIES             = "Auto"                       # (Automatically set by server based on IP)
 $HEARTBEAT_INTERVAL = 30                           # Seconds between regular heartbeats
