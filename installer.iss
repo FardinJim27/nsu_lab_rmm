@@ -40,7 +40,7 @@ begin
     'Server Configuration', 'Specify the binding IP and Port.',
     'Please enter the IP address this server should listen on, and the Port.');
   
-  ConfigPage.Add('Host IP Address (e.g., 10.100.1.24 or 0.0.0.0):', False);
+  ConfigPage.Add('Host IP Address (e.g., 10.102.11.213 or 0.0.0.0):', False);
   ConfigPage.Add('Port (e.g., 3000):', False);
   
   ConfigPage.Values[0] := '0.0.0.0';

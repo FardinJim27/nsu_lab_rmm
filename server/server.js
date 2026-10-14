@@ -46,7 +46,8 @@ function sendAgentScript(req, res) {
   fs.readFile(agentPath, 'utf8', (err, script) => {
     if (err) return res.status(500).send('# Error loading agent script');
     const proto = req.headers['x-forwarded-proto'] || (req.connection && req.connection.encrypted ? 'https' : 'http');
-    const host = req.headers['x-forwarded-host'] || req.headers.host || `10.100.16.254:${PORT}`;
+    const fallbackHost = `${process.env.HOST_IP || '10.102.11.213'}:${PORT}`;
+    const host = req.headers['x-forwarded-host'] || req.headers.host || fallbackHost;
     const autoServerUrl = req.query.server_url || `${proto}://${host}`;
     const customized = script.replace(
       /\$SERVER_URL\s*=\s*["'][^"']+["']/,
@@ -63,7 +64,8 @@ function sendUninstallScript(req, res) {
   fs.readFile(uninstallPath, 'utf8', (err, script) => {
     if (err) return res.status(500).send('# Error loading uninstall script');
     const proto = req.headers['x-forwarded-proto'] || (req.connection && req.connection.encrypted ? 'https' : 'http');
-    const host = req.headers['x-forwarded-host'] || req.headers.host || `10.100.16.254:${PORT}`;
+    const fallbackHost = `${process.env.HOST_IP || '10.102.11.213'}:${PORT}`;
+    const host = req.headers['x-forwarded-host'] || req.headers.host || fallbackHost;
     const autoServerUrl = req.query.server_url || `${proto}://${host}`;
     const customized = script.replace(
       /# SERVER_URL_PLACEHOLDER/,
@@ -582,13 +584,14 @@ setInterval(runOfflineCheck, 30 * 1000);
 // ─── Start Server ─────────────────────────────────────────────────────────────
 
 server.listen(PORT, '0.0.0.0', () => {
+  const displayHost = process.env.HOST_IP || '10.102.11.213';
   console.log('');
   console.log('╔══════════════════════════════════════════╗');
   console.log('║     Lab RMM Dashboard Server             ║');
   console.log('╠══════════════════════════════════════════╣');
-  console.log(`║  HTTP  →  http://0.0.0.0:${PORT}         ║`);
-  console.log(`║  WS    →  ws://0.0.0.0:${PORT}           ║`);
-  console.log(`║  Dashboard → http://0.0.0.0:${PORT}/     ║`);
+  console.log(`║  HTTP  →  http://${displayHost}:${PORT}   ║`);
+  console.log(`║  WS    →  ws://${displayHost}:${PORT}     ║`);
+  console.log(`║  Dashboard → http://${displayHost}:${PORT}/ ║`);
   console.log('╚══════════════════════════════════════════╝');
   console.log('');
   console.log('📊 RMM Server is running. Open dashboard in browser.');
